@@ -33,6 +33,18 @@ fun pickContext(info: GgufInfo?): Int {
     return listOf(16384, 8192, 4096).firstOrNull { it <= max && kv * it <= KV_BUDGET } ?: 2048
 }
 
+/** Context sizes the model supports whose KV cache still keeps the whole load under the "too big" line. */
+fun contextOptions(info: GgufInfo?, weights: Long, totalRam: Long): List<Int> {
+    val kv = info?.kvBytesPerToken ?: return listOf(pickContext(null))
+    val max = maxOf(info.maxContext, 2048)
+    // 2k only as a last resort: one reasoning turn can fill it on its own.
+    return listOf(4096, 8192, 16384, 32768).filter { it <= max && weights + kv * it + RUNTIME_OVERHEAD <= totalRam * 0.6 }
+        .ifEmpty { listOf(2048) }
+}
+
+// shortcut: ~4 characters per token for English prose; code and non-Latin scripts run denser, use a real tokenizer if GenieX ever exposes one.
+fun estimateTokens(text: String): Int = text.length / 4
+
 fun estimate(f: GgufFile, info: GgufInfo?, totalRam: Long, freeStorage: Long, downloaded: Boolean): Estimate {
     val ctx = pickContext(info)
     val kv = info?.let { it.kvBytesPerToken * ctx } ?: (512 * MiB)
@@ -57,7 +69,7 @@ fun recommend(estimates: List<Estimate>): Estimate? {
     return quantPreference.firstNotNullOfOrNull { q -> ok.firstOrNull { it.quant == q } } ?: ok.minByOrNull { it.bytes }
 }
 
-fun formatGb(bytes: Long) = "%.1f GB".format(bytes / 1e9)
+fun formatGb(bytes: Long) = if (bytes < 1e9) "${bytes / 1_000_000} MB" else "%.1f GB".format(bytes / 1e9)
 
 data class CatalogModel(val repo: String, val name: String, val blurb: String)
 

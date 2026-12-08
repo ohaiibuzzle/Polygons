@@ -86,4 +86,12 @@ class FitTest {
         assertEquals("Q4_K_M", recommend(listOf(est("IQ4_XS", 2.2), est("Q4_K_M", 2.5)))?.quant)
         assertEquals(null, recommend(listOf(est("IQ4_XS", 2.2))))
     }
+
+    @Test fun contextOptionsRespectRamAndModelMax() {
+        val qwen4b = GgufInfo("qwen3", 36, 147456, 40960)
+        assertEquals(listOf(4096, 8192, 16384, 32768), contextOptions(qwen4b, 2_400_000_000, 16_000_000_000))
+        assertEquals(listOf(4096, 8192), contextOptions(qwen4b, 2_400_000_000, 8_000_000_000))
+        assertEquals(listOf(4096), contextOptions(qwen4b.copy(maxContext = 4096), 2_400_000_000, 16_000_000_000))
+        assertEquals(listOf(4096), contextOptions(null, 1, 16_000_000_000))
+    }
 }

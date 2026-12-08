@@ -39,6 +39,7 @@ private const val TAG = "NPUChat"
 private const val DEFAULT_REPO = "LiquidAI/LFM3-1.7B-GGUF"
 // GenieX tags LFM3-1.7B-QAD-Q4_0.gguf as "Q4_0"; it is the only Q4_0 file in the repo.
 private const val DEFAULT_QUANT = "Q4_0"
+private const val SUMMARY_PROMPT = "Summarize our conversation so far for your own memory. Keep names, facts, numbers, decisions, code and open questions. Write only the summary, as short as it can be without losing them."
 
 data class LocalModel(val repo: String, val quant: String, val bytes: Long)
 data class Download(val repo: String, val quant: String, val progress: Float?)
@@ -82,10 +83,37 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     var searching by mutableStateOf(false)
         private set
 
+    var nCtx by mutableStateOf(0)
+        private set
+    var tokens by mutableStateOf(0)
+        private set
+    var summary by mutableStateOf("")
+        private set
+    var summaryAt by mutableStateOf(0)
+        private set
+    var summarizing by mutableStateOf(false)
+        private set
+    var activeInfo by mutableStateOf<GgufInfo?>(null)
+        private set
+    var ctxOptions by mutableStateOf(emptyList<Int>())
+        private set
+    /** The user's context choice for the active model, or null for automatic. */
+    var ctxChoice by mutableStateOf<Int?>(null)
+        private set
+    val nearLimit get() = nCtx > 0 && tokens >= nCtx * 0.8
+
     private var llm: LlmWrapper? = null
     private var downloadJob: Job? = null
     private var sdkReady = false
-    private var readyStatus = ""
+    private var modelName = ""
+    private var onNpu = true
+    private var stopped = false
+    private val readyStatus
+        get() = listOf(
+            modelName,
+            if (tokens > 0) "${kTokens(tokens)} / ${nCtx / 1024}k tokens" else "${nCtx / 1024}k context",
+            if (onNpu) "Hexagon NPU" else "CPU fallback",
+        ).joinToString(" · ")
 
     init {
         refreshDevice()
@@ -142,7 +170,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             llm = null
             val paths = ModelManagerWrapper.getPaths(repo) ?: error("$name is missing after download")
             val info = withContext(Dispatchers.IO) { runCatching { File(paths.model_path).inputStream().use(::readGgufInfo) }.getOrNull() }
-            val ctx = pickContext(info)
+            val weights = localModels.firstOrNull { it.repo == repo }?.bytes ?: File(paths.model_path).length()
+            val options = contextOptions(info, weights, totalRam)
+            val choice = prefs.getInt("ctx:$repo", 0).takeIf { it in options }
+            val ctx = choice ?: pickContext(info)
             status = "Loading $name onto the Hexagon NPU"
             llm = LlmWrapper.builder()
                 .llmCreateInput(
@@ -155,8 +186,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 )
                 .build().getOrThrow()
             activeRepo = repo
+            activeInfo = info
+            ctxOptions = options
+            ctxChoice = choice
+            nCtx = ctx
+            modelName = name
+            onNpu = npuSupported(quant)
             prefs.edit().putString("model_repo", repo).putString("model_quant", quant).apply()
-            readyStatus = "$name · ${ctx / 1024}k context · ${if (npuSupported(quant)) "Hexagon NPU" else "CPU fallback"}"
             status = readyStatus
             ready = true
         } catch (e: CancellationException) {
@@ -198,6 +234,12 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun useModel(repo: String, quant: String) {
         if (generating || downloadJob?.isActive == true) return
         downloadJob = viewModelScope.launch { switchModel(repo, quant) }
+    }
+
+    fun setContext(n: Int?) {
+        if (n == ctxChoice) return
+        prefs.edit().apply { if (n == null) remove("ctx:$activeRepo") else putInt("ctx:$activeRepo", n) }.apply()
+        useModel(activeRepo, prefs.getString("model_quant", DEFAULT_QUANT)!!)
     }
 
     fun cancelDownload() {
@@ -252,13 +294,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun regenerate() {
-        if (generating || messages.lastOrNull()?.role != "assistant") return
+        if (generating || messages.lastOrNull()?.role != "assistant" || messages.lastIndex < summaryAt) return
         messages.removeAt(messages.lastIndex)
         generate()
     }
 
     fun startEdit(index: Int): String? {
-        if (generating || messages.getOrNull(index)?.role != "user") return null
+        if (generating || index < summaryAt || messages.getOrNull(index)?.role != "user") return null
         editing = index
         return messages[index].content
     }
@@ -268,6 +310,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun stop() {
+        stopped = true
         viewModelScope.launch { llm?.stopStream() }
     }
 
@@ -276,6 +319,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         chatId = null
         editing = null
         messages.clear()
+        summary = ""
+        summaryAt = 0
+        tokens = 0
+        if (ready) status = readyStatus
     }
 
     fun openChat(id: String) {
@@ -285,6 +332,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         editing = null
         messages.clear()
         messages += c.messages
+        summary = c.summary
+        summaryAt = c.summaryAt
+        // shortcut: the count was measured with whichever model answered last; tokenizers differ, so it is approximate after a model switch.
+        tokens = c.tokens
+        if (ready) status = readyStatus
     }
 
     fun deleteChat(id: String) {
@@ -302,11 +354,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun generate() {
         val llm = llm ?: return
         val s = settings
-        // Full history every turn: the llama_cpp plugin matches the cached token prefix, so switching chats or editing just rolls the KV cache back.
-        val history = buildList {
-            if (s.systemPrompt.isNotBlank()) add(ChatMessage("system", s.systemPrompt.trim()))
-            messages.forEach { add(ChatMessage(it.role, it.content)) }
-        }
+        val history = context(messages.size)
         messages += Msg("assistant", "")
         val idx = messages.lastIndex
         generating = true
@@ -331,13 +379,20 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         }
                         is LlmStreamResult.Completed -> r.profile?.let {
                             messages[idx] = messages[idx].copy(tps = it.decodingSpeed)
+                            // Reasoning is not sent back next turn, so count only the answer.
+                            val reply = if (messages[idx].thinking.isEmpty()) it.generatedTokens.toInt() else estimateTokens(messages[idx].content)
+                            tokens = it.totalPromptTokens.toInt() + reply
+                            status = readyStatus
                         }
                         is LlmStreamResult.Error -> throw r.throwable
                     }
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "generate failed", t)
-                status = "Error: ${t.message}"
+                if (t.message.orEmpty().contains("context length", ignoreCase = true)) {
+                    tokens = nCtx
+                    status = "Out of context, reply cut off"
+                } else status = "Error: ${t.message}"
             } finally {
                 // Stopped or failed mid-reasoning: show the reasoning as the reply rather than an empty bubble.
                 val p = splitThinking(raw.toString(), opensThink)
@@ -348,15 +403,68 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** What the model sees: system prompt and summary, then the messages after [summaryAt], up to [end]. Full history every turn: the llama_cpp plugin matches the cached token prefix, so switching chats or editing just rolls the KV cache back. */
+    private fun context(end: Int): List<ChatMessage> {
+        val system = listOf(settings.systemPrompt.trim(), summary.takeIf { it.isNotBlank() }?.let { "Summary of the earlier conversation:\n$it" }.orEmpty())
+            .filter { it.isNotBlank() }.joinToString("\n\n")
+        return buildList {
+            if (system.isNotEmpty()) add(ChatMessage("system", system))
+            for (i in summaryAt until end) add(ChatMessage(messages[i].role, messages[i].content))
+        }
+    }
+
+    /** Replaces everything but the last exchange with a summary written by the model itself. */
+    fun summarize() {
+        val llm = llm ?: return
+        if (!ready || generating || messages.size <= summaryAt) return
+        // shortcut: if the chat already overflows the context, the summary request does too and fails; trim the oldest messages from it if that bites.
+        // The cached prefix covers everything up to the last exchange, so only the instruction and the summary are new work.
+        val until = if (messages.size - summaryAt >= 4) messages.size - 2 else messages.size
+        val history = context(until) + ChatMessage("user", SUMMARY_PROMPT)
+        generating = true
+        summarizing = true
+        stopped = false
+        status = "Summarizing chat…"
+        viewModelScope.launch {
+            val raw = StringBuilder()
+            try {
+                val prompt = llm.applyChatTemplate(history.toTypedArray(), null, false).getOrThrow().formattedText
+                llm.generateStreamFlow(prompt = prompt, config = GenerationConfig(maxTokens = 1024)).collect { r ->
+                    when (r) {
+                        is LlmStreamResult.Token -> raw.append(r.text)
+                        is LlmStreamResult.Error -> throw r.throwable
+                        is LlmStreamResult.Completed -> Unit
+                    }
+                }
+                val text = splitThinking(raw.toString(), prompt.trimEnd().endsWith("<think>")).takeUnless { it.inThinking }?.answer?.trim().orEmpty()
+                if (stopped) { status = readyStatus; return@launch }
+                if (text.isEmpty()) error("the model returned no summary")
+                summary = text
+                summaryAt = until
+                tokens = estimateTokens(context(messages.size).joinToString { it.content })
+                status = readyStatus
+            } catch (t: Throwable) {
+                Log.e(TAG, "summarize failed", t)
+                status = "Couldn't summarize: ${t.message}"
+            } finally {
+                summarizing = false
+                generating = false
+                persist()
+            }
+        }
+    }
+
     private fun persist() {
         if (messages.isEmpty()) return
         val id = chatId ?: UUID.randomUUID().toString().also { chatId = it }
         val title = chats.firstOrNull { it.id == id }?.title ?: messages.first().content.lineSequence().first().take(48)
-        val chat = Chat(id, title, System.currentTimeMillis(), messages.toList())
+        val chat = Chat(id, title, System.currentTimeMillis(), messages.toList(), summary, summaryAt, tokens)
         chats.removeAll { it.id == id }
         chats.add(0, chat)
         viewModelScope.launch(Dispatchers.IO) { store.save(chat) }
     }
+
+    private fun kTokens(n: Int) = if (n < 1000) "$n" else "%.1fk".format(n / 1000.0).replace(".0k", "k")
 
     override fun onCleared() {
         llm?.close()

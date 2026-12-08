@@ -13,12 +13,22 @@ data class Msg(
     val tps: Double = 0.0,
 )
 
-data class Chat(val id: String, val title: String, val updated: Long, val messages: List<Msg>)
+/** Messages before [summaryAt] are shown but replaced by [summary] in the model's context; [tokens] is the last measured context size. */
+data class Chat(
+    val id: String,
+    val title: String,
+    val updated: Long,
+    val messages: List<Msg>,
+    val summary: String = "",
+    val summaryAt: Int = 0,
+    val tokens: Int = 0,
+)
 
 data class Settings(val systemPrompt: String = "", val thinking: Boolean = true, val temperature: Float? = null)
 
 fun Chat.toJson(): JSONObject = JSONObject()
     .put("id", id).put("title", title).put("updated", updated)
+    .put("summary", summary).put("summaryAt", summaryAt).put("tokens", tokens)
     .put("messages", JSONArray(messages.map {
         JSONObject().put("role", it.role).put("content", it.content)
             .put("thinking", it.thinking).put("thinkMs", it.thinkMs).put("tps", it.tps)
@@ -29,7 +39,7 @@ fun chatFromJson(o: JSONObject): Chat {
     return Chat(o.getString("id"), o.getString("title"), o.getLong("updated"), List(a.length()) { i ->
         val m = a.getJSONObject(i)
         Msg(m.getString("role"), m.getString("content"), m.optString("thinking"), m.optLong("thinkMs"), m.optDouble("tps", 0.0))
-    })
+    }, o.optString("summary"), o.optInt("summaryAt"), o.optInt("tokens"))
 }
 
 // shortcut: whole chats are read to build the drawer list, fine for hundreds of chats; add an index file if it gets slow.

@@ -61,6 +61,9 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -169,6 +172,7 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
                     vm, input, { input = it },
                     onSend = { vm.send(input); input = "" },
                     onCancelEdit = { vm.cancelEdit(); input = "" },
+                    onTune = { showSettings = true },
                 )
             },
         ) { pad ->
@@ -181,7 +185,7 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
             }
         }
     }
-    if (showSettings) SettingsSheet(vm.settings, vm::updateSettings) { showSettings = false }
+    if (showSettings) SettingsSheet(vm) { showSettings = false }
 }
 
 @Composable
@@ -318,13 +322,45 @@ private fun MessageList(vm: ChatViewModel, onEdit: (Int) -> Unit) {
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
+        if (vm.summary.isNotEmpty() && vm.summaryAt == vm.messages.size) item(key = "summary") { SummaryDivider(vm.summary) }
         items(vm.messages.size, key = { last - it }) { r ->
             val i = last - r
             val m = vm.messages[i]
-            if (m.role == "user") {
-                UserBubble(m, editing = vm.editing == i, canEdit = !vm.generating, onEdit = { onEdit(i) })
-            } else {
-                AssistantMessage(m, streaming = vm.generating && i == last, canRegenerate = !vm.generating && i == last, onRegenerate = vm::regenerate)
+            Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
+                if (m.role == "user") {
+                    UserBubble(m, editing = vm.editing == i, canEdit = !vm.generating && i >= vm.summaryAt, onEdit = { onEdit(i) })
+                } else {
+                    AssistantMessage(m, streaming = vm.generating && i == last, canRegenerate = !vm.generating && i == last && i >= vm.summaryAt, onRegenerate = vm::regenerate)
+                }
+                if (vm.summary.isNotEmpty() && i == vm.summaryAt - 1) SummaryDivider(vm.summary)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryDivider(summary: String) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            HorizontalDivider(Modifier.weight(1f))
+            TextButton(onClick = { open = !open }) {
+                Text("Earlier messages summarized", style = MaterialTheme.typography.labelLarge)
+                Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, null, Modifier.size(18.dp))
+            }
+            HorizontalDivider(Modifier.weight(1f))
+        }
+        AnimatedVisibility(open) {
+            Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        "The model now remembers the messages above only through this summary:",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(summary, style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
     }
@@ -428,8 +464,26 @@ private fun ThinkingBlock(m: Msg, active: Boolean) {
 }
 
 @Composable
-private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit, onSend: () -> Unit, onCancelEdit: () -> Unit) {
+private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit, onSend: () -> Unit, onCancelEdit: () -> Unit, onTune: () -> Unit) {
     Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        AnimatedVisibility(vm.summarizing || (vm.nearLimit && !vm.generating)) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = MaterialTheme.colorScheme.tertiaryContainer,
+                modifier = Modifier.padding(bottom = 8.dp),
+            ) {
+                Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        if (vm.summarizing) "Summarizing your chat…" else "The model is reaching its context length. To keep going, summarize your chat",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onTertiaryContainer,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (vm.summarizing) LoadingIndicator(Modifier.size(40.dp))
+                    else FilledTonalButton(onClick = vm::summarize, shapes = ButtonDefaults.shapes()) { Text("Summarize") }
+                }
+            }
+        }
         AnimatedVisibility(vm.editing != null) {
             InputChip(
                 selected = true,
@@ -441,6 +495,7 @@ private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit
         }
         Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Row(Modifier.padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onTune) { Icon(painterResource(R.drawable.ic_tune), "Chat settings") }
                 TextField(
                     value = value,
                     onValueChange = onValue,
@@ -471,7 +526,9 @@ private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit
 }
 
 @Composable
-private fun SettingsSheet(s: Settings, onChange: (Settings) -> Unit, onDismiss: () -> Unit) {
+private fun SettingsSheet(vm: ChatViewModel, onDismiss: () -> Unit) {
+    val s = vm.settings
+    val onChange = vm::updateSettings
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp).verticalScroll(rememberScrollState())) {
             Text("Settings", style = MaterialTheme.typography.headlineSmall)
@@ -501,6 +558,23 @@ private fun SettingsSheet(s: Settings, onChange: (Settings) -> Unit, onDismiss: 
             )
             s.temperature?.let { t ->
                 Slider(value = t, onValueChange = { onChange(s.copy(temperature = it)) }, valueRange = 0f..1.5f, steps = 14)
+            }
+            ListItem(
+                headlineContent = { Text("Context length · ${displayName(vm.activeRepo)}") },
+                supportingContent = { Text("How much of the chat the model can keep in mind. Longer uses more memory; changing it reloads the model.") },
+                colors = clear,
+            )
+            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                val kv = vm.activeInfo?.kvBytesPerToken
+                FilterChip(vm.ctxChoice == null, { vm.setContext(null) }, { Text("Auto") }, enabled = !vm.generating && vm.ready)
+                vm.ctxOptions.forEach { n ->
+                    FilterChip(
+                        vm.ctxChoice == n,
+                        { vm.setContext(n) },
+                        { Text("${n / 1024}k" + (kv?.let { " · ${formatGb(it * n)}" } ?: "")) },
+                        enabled = !vm.generating && vm.ready,
+                    )
+                }
             }
         }
     }

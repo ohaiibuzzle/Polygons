@@ -15,5 +15,7 @@ class StoreTest {
     @Test fun chatRoundTrips() {
         val c = Chat("id", "t", 42, listOf(Msg("user", "hi \"there\"\n"), Msg("assistant", "yo", "why", 1200, 47.5)))
         assertEquals(c, chatFromJson(c.toJson()))
+        val summarized = c.copy(summary = "they said hi", summaryAt = 2, tokens = 1234)
+        assertEquals(summarized, chatFromJson(summarized.toJson()))
     }
 }
