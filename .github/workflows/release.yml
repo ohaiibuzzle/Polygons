@@ -17,7 +17,18 @@ jobs:
           distribution: temurin
           java-version: 25
       - uses: gradle/actions/setup-gradle@v6
+      - name: Decode keystore
+        env:
+          RELEASE_KEYSTORE: ${{ secrets.RELEASE_KEYSTORE }}
+        run: |
+          test -n "$RELEASE_KEYSTORE" || { echo "::error::RELEASE_KEYSTORE secret is missing"; exit 1; }
+          echo "$RELEASE_KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
       - run: ./gradlew testDebugUnitTest assembleRelease
+        env:
+          RELEASE_KEYSTORE_FILE: ${{ runner.temp }}/release.jks
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
       - run: mv app/build/outputs/apk/release/app-release.apk "Polygons-${GITHUB_REF_NAME}.apk"
       # Third-party action: pinned to the v3.0.5 commit.
       - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60

@@ -27,13 +27,23 @@ android {
             )
         }
     }
+    // Release signing comes from the environment (the release workflow fills it from repo secrets).
+    val keystore = System.getenv("RELEASE_KEYSTORE_FILE")
+    signingConfigs {
+        if (keystore != null) create("release") {
+            storeFile = file(keystore)
+            storePassword = System.getenv("RELEASE_STORE_PASSWORD")
+            keyAlias = System.getenv("RELEASE_KEY_ALIAS")
+            keyPassword = System.getenv("RELEASE_KEY_PASSWORD")
+        }
+    }
     buildTypes {
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
-            // shortcut: signed with the debug key so it installs over dev builds; add a real keystore before publishing.
-            signingConfig = signingConfigs.getByName("debug")
+            // Local release builds without the keystore use the debug key so they install over dev builds.
+            signingConfig = signingConfigs.getByName(if (keystore != null) "release" else "debug")
         }
     }
 }

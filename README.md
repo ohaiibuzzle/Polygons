@@ -23,8 +23,7 @@ A local AI agent app for Android. Models run on the phone's Qualcomm Hexagon NPU
 
 Download the APK from [Releases](https://github.com/ohaiibuzzle/Polygons/releases) and install it.
 
-> [!WARNING]
-> Release builds are signed with a throwaway debug key that changes with every release. Android won't install one release over another, so updating means uninstalling first, which **deletes your chats, memories and downloaded models**. This goes away once releases are signed with a fixed key.
+Releases are signed with the same key, so a new one installs over the old and keeps your chats, memories and models. Debug builds you make yourself use a different key, so switch between the two only after uninstalling.
 
 ## Build
 
@@ -52,7 +51,7 @@ Everything lives in `app/src/main/java/dev/ohaiibuzzle/polygons/`:
 
 ## Releasing
 
-Push a tag starting with `v`. The release workflow runs the tests, builds the release APK and attaches it to a GitHub Release.
+Push a tag starting with `v`. The release workflow runs the tests, builds the release APK signed with the release key and attaches it to a GitHub Release. It needs four repository secrets: `RELEASE_KEYSTORE` (the keystore, base64-encoded), `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS` and `RELEASE_KEY_PASSWORD`.
 
 ```sh
 git tag v0.2 && git push origin v0.2
