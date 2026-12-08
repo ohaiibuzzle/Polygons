@@ -1,12 +1,15 @@
 package dev.npuchat
 
+import android.app.ActivityManager
 import android.app.Application
 import android.content.Context
+import android.os.StatFs
 import android.util.Log
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.geniex.sdk.GenieXSdk
@@ -21,17 +24,25 @@ import com.geniex.sdk.bean.LlmStreamResult
 import com.geniex.sdk.bean.ModelConfig
 import com.geniex.sdk.bean.ModelPullInput
 import com.geniex.sdk.bean.SamplerConfig
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import java.io.File
 import java.util.UUID
 import kotlin.coroutines.resume
 
 private const val TAG = "NPUChat"
-private const val MODEL = "LiquidAI/LFM3-1.7B-GGUF"
+private const val DEFAULT_REPO = "LiquidAI/LFM3-1.7B-GGUF"
 // GenieX tags LFM3-1.7B-QAD-Q4_0.gguf as "Q4_0"; it is the only Q4_0 file in the repo.
-private const val QUANT = "Q4_0"
+private const val DEFAULT_QUANT = "Q4_0"
+
+data class LocalModel(val repo: String, val quant: String, val bytes: Long)
+data class Download(val repo: String, val quant: String, val progress: Float?)
+data class ModelDetail(val repo: String, val files: List<GgufFile>? = null, val info: GgufInfo? = null, val error: String? = null)
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val store = ChatStore(app.filesDir)
@@ -45,8 +56,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var status by mutableStateOf("Starting…")
         private set
-    var downloadProgress by mutableStateOf<Float?>(null)
-        private set
     var ready by mutableStateOf(false)
         private set
     var failed by mutableStateOf(false)
@@ -57,59 +66,181 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     var editing by mutableStateOf<Int?>(null)
         private set
 
+    var activeRepo by mutableStateOf(prefs.getString("model_repo", DEFAULT_REPO)!!)
+        private set
+    val localModels = mutableStateListOf<LocalModel>()
+    var download by mutableStateOf<Download?>(null)
+        private set
+    var totalRam by mutableStateOf(0L)
+        private set
+    var freeStorage by mutableStateOf(0L)
+        private set
+    var detail by mutableStateOf<ModelDetail?>(null)
+        private set
+    var searchResults by mutableStateOf<List<HfModel>?>(null)
+        private set
+    var searching by mutableStateOf(false)
+        private set
+
     private var llm: LlmWrapper? = null
+    private var downloadJob: Job? = null
+    private var sdkReady = false
+    private var readyStatus = ""
 
     init {
+        refreshDevice()
         viewModelScope.launch {
             chats += withContext(Dispatchers.IO) { store.list() }
-            runCatching { load() }.onFailure {
-                Log.e(TAG, "load failed", it)
-                status = "Error: ${it.message}"
-                failed = true
-            }
+            switchModel(activeRepo, prefs.getString("model_quant", DEFAULT_QUANT)!!)
         }
     }
 
-    private suspend fun load() {
+    fun refreshDevice() {
+        val mi = ActivityManager.MemoryInfo()
+        getApplication<Application>().getSystemService(ActivityManager::class.java).getMemoryInfo(mi)
+        totalRam = mi.totalMem
+        freeStorage = StatFs(getApplication<Application>().filesDir.path).availableBytes
+    }
+
+    private suspend fun ensureSdk() {
+        if (sdkReady) return
         suspendCancellableCoroutine { cont ->
             GenieXSdk.getInstance().init(getApplication(), object : GenieXSdk.InitCallback {
                 override fun onSuccess() = cont.resume(Unit)
                 override fun onFailure(reason: String) = cont.resume(Unit).also { Log.w(TAG, "init: $reason") }
             })
         }
-        var paths = ModelManagerWrapper.getPaths(MODEL)
-        if (paths == null) {
-            status = "Downloading LFM3-1.7B"
-            downloadProgress = 0f
-            ModelManagerWrapper.pullFlow(ModelPullInput(model_name = MODEL, precision = QUANT, hub = HubSource.HUGGINGFACE))
-                .collect { e ->
-                    when (e) {
-                        is PullEvent.Progress -> {
-                            val total = e.files.sumOf { it.total_bytes.coerceAtLeast(0) }
-                            val done = e.files.sumOf { it.downloaded_bytes }
-                            if (total > 0) downloadProgress = done.toFloat() / total
-                            status = "Downloading LFM3-1.7B · ${done shr 20} / ${total shr 20} MB"
-                        }
-                        is PullEvent.Error -> error("download failed: ${e.message}")
-                        PullEvent.Completed -> Unit
-                    }
-                }
-            paths = ModelManagerWrapper.getPaths(MODEL) ?: error("model missing after download")
+        sdkReady = true
+        refreshLocal()
+    }
+
+    private suspend fun refreshLocal() {
+        val list = ModelManagerWrapper.list().mapNotNull { repo ->
+            val p = ModelManagerWrapper.getPaths(repo) ?: return@mapNotNull null
+            val quant = prefs.getString("quant:$repo", null) ?: extractQuant(p.model_path.substringAfterLast('/')) ?: "?"
+            LocalModel(repo, quant, withContext(Dispatchers.IO) { File(p.model_dir).walk().filter { it.isFile }.sumOf { it.length() } })
         }
-        downloadProgress = null
-        status = "Loading onto the Hexagon NPU"
-        llm = LlmWrapper.builder()
-            .llmCreateInput(
-                LlmCreateInput(
-                    model_path = paths.model_path,
-                    config = ModelConfig(nCtx = 16384),
-                    runtime_id = GenieXSdk.PLUGIN_ID_LLAMA_CPP,
-                    compute_unit = "npu",
+        localModels.clear()
+        localModels += list
+    }
+
+    /** Downloads [repo] at [quant] if needed, then loads it onto the NPU with a context sized to fit. */
+    private suspend fun switchModel(repo: String, quant: String) {
+        failed = false
+        try {
+            ensureSdk()
+            val name = displayName(repo)
+            val local = localModels.firstOrNull { it.repo == repo }
+            // The current model stays usable while the new one downloads.
+            if (local == null || local.quant != quant) {
+                if (local != null) ModelManagerWrapper.remove(repo)
+                pull(repo, quant)
+            }
+            snapshotFlow { generating }.first { !it }
+            ready = false
+            llm?.close()
+            llm = null
+            val paths = ModelManagerWrapper.getPaths(repo) ?: error("$name is missing after download")
+            val info = withContext(Dispatchers.IO) { runCatching { File(paths.model_path).inputStream().use(::readGgufInfo) }.getOrNull() }
+            val ctx = pickContext(info)
+            status = "Loading $name onto the Hexagon NPU"
+            llm = LlmWrapper.builder()
+                .llmCreateInput(
+                    LlmCreateInput(
+                        model_path = paths.model_path,
+                        config = ModelConfig(nCtx = ctx),
+                        runtime_id = GenieXSdk.PLUGIN_ID_LLAMA_CPP,
+                        compute_unit = "npu",
+                    )
                 )
-            )
-            .build().getOrThrow()
-        status = "LFM3-1.7B · Hexagon NPU"
-        ready = true
+                .build().getOrThrow()
+            activeRepo = repo
+            prefs.edit().putString("model_repo", repo).putString("model_quant", quant).apply()
+            readyStatus = "$name · ${ctx / 1024}k context · ${if (npuSupported(quant)) "Hexagon NPU" else "CPU fallback"}"
+            status = readyStatus
+            ready = true
+        } catch (e: CancellationException) {
+            status = if (llm != null) readyStatus else "Download cancelled"
+            failed = llm == null
+        } catch (t: Throwable) {
+            Log.e(TAG, "switchModel failed", t)
+            status = "Error: ${t.message}"
+            failed = llm == null
+            ready = llm != null
+        }
+    }
+
+    private suspend fun pull(repo: String, quant: String) {
+        val name = displayName(repo)
+        download = Download(repo, quant, 0f)
+        status = "Downloading $name $quant"
+        try {
+            ModelManagerWrapper.pullFlow(ModelPullInput(model_name = repo, precision = quant, hub = HubSource.HUGGINGFACE)).collect { e ->
+                when (e) {
+                    is PullEvent.Progress -> {
+                        val total = e.files.sumOf { it.total_bytes.coerceAtLeast(0) }
+                        val done = e.files.sumOf { it.downloaded_bytes }
+                        download = Download(repo, quant, if (total > 0) done.toFloat() / total else null)
+                        status = "Downloading $name $quant · ${done shr 20} / ${total shr 20} MB"
+                    }
+                    is PullEvent.Error -> error("download failed: ${e.message}")
+                    PullEvent.Completed -> Unit
+                }
+            }
+            prefs.edit().putString("quant:$repo", quant).apply()
+        } finally {
+            download = null
+            refreshLocal()
+            refreshDevice()
+        }
+    }
+
+    fun useModel(repo: String, quant: String) {
+        if (generating || downloadJob?.isActive == true) return
+        downloadJob = viewModelScope.launch { switchModel(repo, quant) }
+    }
+
+    fun cancelDownload() {
+        downloadJob?.cancel()
+    }
+
+    fun deleteModel(repo: String) {
+        if (repo == activeRepo || download?.repo == repo) return
+        viewModelScope.launch {
+            ModelManagerWrapper.remove(repo)
+            prefs.edit().remove("quant:$repo").apply()
+            refreshLocal()
+            refreshDevice()
+        }
+    }
+
+    fun openDetail(repo: String) {
+        refreshDevice()
+        detail = ModelDetail(repo)
+        viewModelScope.launch {
+            val d = runCatching {
+                withContext(Dispatchers.IO) {
+                    val files = hfListQuants(repo).sortedBy { it.bytes }
+                    if (files.isEmpty()) error("No GGUF files GenieX can load in this repo")
+                    // Every quant shares the same metadata; the smallest file is the quickest to open.
+                    ModelDetail(repo, files, runCatching { hfReadInfo(repo, files.first().firstFile) }.getOrNull())
+                }
+            }.getOrElse { ModelDetail(repo, error = it.message ?: "Couldn't reach Hugging Face") }
+            if (detail?.repo == repo) detail = d
+        }
+    }
+
+    fun closeDetail() {
+        detail = null
+    }
+
+    fun search(query: String) {
+        if (query.isBlank()) { searchResults = null; return }
+        searching = true
+        viewModelScope.launch {
+            searchResults = runCatching { withContext(Dispatchers.IO) { hfSearch(query.trim()) } }.getOrElse { emptyList() }
+            searching = false
+        }
     }
 
     fun send(text: String) {
@@ -179,7 +310,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         messages += Msg("assistant", "")
         val idx = messages.lastIndex
         generating = true
-        status = "LFM3-1.7B · Hexagon NPU"
+        status = readyStatus
         persist()
         viewModelScope.launch {
             val raw = StringBuilder()

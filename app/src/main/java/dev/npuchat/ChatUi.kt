@@ -3,6 +3,7 @@
 package dev.npuchat
 
 import android.content.ClipData
+import androidx.activity.compose.BackHandler
 import android.content.ClipboardManager
 import android.content.Context
 import androidx.compose.animation.AnimatedVisibility
@@ -41,6 +42,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
@@ -58,6 +60,7 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -118,7 +121,15 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
     val scope = rememberCoroutineScope()
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var input by rememberSaveable { mutableStateOf("") }
+    var showModels by rememberSaveable { mutableStateOf(false) }
     fun closeDrawer() = scope.launch { drawer.close() }
+
+    BackHandler(showModels) { if (vm.detail != null) vm.closeDetail() else showModels = false }
+    if (showModels) {
+        val d = vm.detail
+        if (d != null) ModelDetailScreen(vm, d, vm::closeDetail) else ModelsScreen(vm) { showModels = false }
+        return
+    }
 
     ModalNavigationDrawer(
         drawerState = drawer,
@@ -128,6 +139,7 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
                 onNew = { vm.newChat(); input = ""; closeDrawer() },
                 onPick = { vm.openChat(it); input = ""; closeDrawer() },
                 onSettings = { showSettings = true; closeDrawer() },
+                onModels = { showModels = true; vm.refreshDevice(); closeDrawer() },
             )
         },
     ) {
@@ -135,7 +147,15 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
             topBar = {
                 TopAppBar(
                     title = { Text(vm.chats.firstOrNull { it.id == vm.chatId }?.title ?: "NPU Chat", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    subtitle = { Text(vm.status, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    subtitle = {
+                        Row(
+                            Modifier.clip(RoundedCornerShape(8.dp)).clickable { showModels = true; vm.refreshDevice() },
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(vm.status, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            Icon(Icons.Filled.ArrowDropDown, "Choose model", Modifier.size(18.dp))
+                        }
+                    },
                     navigationIcon = { IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Filled.Menu, "Chats") } },
                     actions = {
                         IconButton(onClick = { vm.newChat(); input = "" }, enabled = !vm.generating && vm.messages.isNotEmpty()) {
@@ -154,8 +174,8 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
                 when {
-                    !vm.ready -> LoadingPane(vm)
-                    vm.messages.isEmpty() -> EmptyState(vm::send)
+                    !vm.ready -> LoadingPane(vm) { showModels = true; vm.refreshDevice() }
+                    vm.messages.isEmpty() -> EmptyState(displayName(vm.activeRepo), vm::send)
                     else -> MessageList(vm, onEdit = { i -> vm.startEdit(i)?.let { input = it } })
                 }
             }
@@ -165,7 +185,7 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
 }
 
 @Composable
-private fun ChatDrawer(vm: ChatViewModel, onNew: () -> Unit, onPick: (String) -> Unit, onSettings: () -> Unit) {
+private fun ChatDrawer(vm: ChatViewModel, onNew: () -> Unit, onPick: (String) -> Unit, onSettings: () -> Unit, onModels: () -> Unit) {
     ModalDrawerSheet {
         Text("NPU Chat", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 28.dp, top = 24.dp, bottom = 16.dp))
         ExtendedFloatingActionButton(
@@ -197,17 +217,26 @@ private fun ChatDrawer(vm: ChatViewModel, onNew: () -> Unit, onPick: (String) ->
         }
         HorizontalDivider(Modifier.padding(horizontal = 28.dp))
         NavigationDrawerItem(
+            label = { Text("Models") },
+            badge = { Text(displayName(vm.activeRepo), style = MaterialTheme.typography.labelMedium) },
+            icon = { Icon(painterResource(R.drawable.ic_sparkle), null) },
+            selected = false,
+            onClick = onModels,
+            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).padding(top = 12.dp),
+        )
+        NavigationDrawerItem(
             label = { Text("Settings") },
             icon = { Icon(Icons.Filled.Settings, null) },
             selected = false,
             onClick = onSettings,
-            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).padding(vertical = 12.dp),
+            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).padding(bottom = 12.dp),
         )
     }
 }
 
 @Composable
-private fun LoadingPane(vm: ChatViewModel) {
+private fun LoadingPane(vm: ChatViewModel, onChooseModel: () -> Unit) {
+    val d = vm.download
     Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
         if (vm.failed) {
             Icon(Icons.Filled.Warning, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.error)
@@ -218,22 +247,28 @@ private fun LoadingPane(vm: ChatViewModel) {
         Text(
             when {
                 vm.failed -> "Couldn't start the model"
-                vm.downloadProgress != null -> "Getting LFM3 ready"
+                d != null -> "Getting ${displayName(d.repo)} ready"
                 else -> "Waking up the NPU"
             },
             style = MaterialTheme.typography.headlineSmall,
+            textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(8.dp))
         Text(vm.status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
-        vm.downloadProgress?.let { p ->
+        if (d != null) {
             Spacer(Modifier.height(28.dp))
-            LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+            if (d.progress != null) LinearWavyProgressIndicator(progress = { d.progress }, modifier = Modifier.fillMaxWidth())
+            else LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+        }
+        if (vm.failed || d != null) {
+            Spacer(Modifier.height(24.dp))
+            FilledTonalButton(onClick = onChooseModel) { Text(if (vm.failed) "Choose a model" else "Models") }
         }
     }
 }
 
 @Composable
-private fun EmptyState(onPick: (String) -> Unit) {
+private fun EmptyState(model: String, onPick: (String) -> Unit) {
     val spin by rememberInfiniteTransition(label = "spin").animateFloat(
         0f, 360f, infiniteRepeatable(tween(20_000, easing = LinearEasing), RepeatMode.Restart), label = "spin",
     )
@@ -255,7 +290,7 @@ private fun EmptyState(onPick: (String) -> Unit) {
         Text("What's on your mind?", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(8.dp))
         Text(
-            "LFM3-1.7B runs entirely on this phone's NPU. Nothing leaves the device.",
+            "$model runs entirely on this phone. Nothing leaves the device.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -410,7 +445,7 @@ private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit
                     value = value,
                     onValueChange = onValue,
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("Ask LFM3") },
+                    placeholder = { Text("Ask ${displayName(vm.activeRepo)}") },
                     maxLines = 6,
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = Color.Transparent,
@@ -454,7 +489,7 @@ private fun SettingsSheet(s: Settings, onChange: (Settings) -> Unit, onDismiss: 
             val clear = ListItemDefaults.colors(containerColor = Color.Transparent)
             ListItem(
                 headlineContent = { Text("Thinking") },
-                supportingContent = { Text("Let LFM3 reason before answering. Slower, usually smarter.") },
+                supportingContent = { Text("Let the model reason before answering, if it supports it. Slower, usually smarter.") },
                 trailingContent = { Switch(s.thinking, { onChange(s.copy(thinking = it)) }) },
                 colors = clear,
             )
