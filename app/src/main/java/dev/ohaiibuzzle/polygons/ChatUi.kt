@@ -65,6 +65,8 @@ import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.AssistChip
@@ -717,6 +719,7 @@ private fun AgentSheet(vm: ChatViewModel, onDismiss: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
+            ModelItem(vm, s, onChange)
             SwitchItem("Thinking", "Think before replying, if the model supports it. Slower, but usually more accurate.", s.thinking) { onChange(s.copy(thinking = it)) }
             SwitchItem("Tools & memory", "Allow the model to save memories and search the web. Uses some of the context length.", s.tools) { onChange(s.copy(tools = it)) }
             if (s.tools) SwitchItem("Linux shell", "Let the model run commands in an Alpine sandbox with its own workspace. You approve each command.", s.shell) { onChange(s.copy(shell = it)) }
@@ -732,6 +735,37 @@ private fun AgentSheet(vm: ChatViewModel, onDismiss: () -> Unit) {
             ) { onChange(s.copy(temperature = if (it) 0.7f else null)) }
             s.temperature?.let { t ->
                 Slider(value = t, onValueChange = { onChange(s.copy(temperature = it)) }, valueRange = 0f..1.5f, steps = 14)
+            }
+        }
+    }
+}
+
+@Composable
+private fun ModelItem(vm: ChatViewModel, s: Settings, onChange: (Settings) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val own = s.model?.takeIf { r -> vm.localModels.any { it.repo == r } }
+    Box {
+        ListItem(
+            headlineContent = { Text("Model") },
+            supportingContent = {
+                Text(own?.let { "${displayName(it)} · switching to this agent reloads the model, which takes a moment" } ?: "App default · ${displayName(vm.defaultRepo)}")
+            },
+            trailingContent = { Icon(Icons.Filled.ArrowDropDown, null) },
+            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            modifier = Modifier.clickable(enabled = !vm.generating) { open = true },
+        )
+        DropdownMenu(open, { open = false }) {
+            DropdownMenuItem(
+                text = { Text("App default · ${displayName(vm.defaultRepo)}") },
+                onClick = { open = false; onChange(s.copy(model = null)) },
+                trailingIcon = if (own == null) ({ Icon(Icons.Filled.Check, "Current") }) else null,
+            )
+            vm.localModels.forEach { m ->
+                DropdownMenuItem(
+                    text = { Text(displayName(m.repo)) },
+                    onClick = { open = false; onChange(s.copy(model = m.repo)) },
+                    trailingIcon = if (own == m.repo) ({ Icon(Icons.Filled.Check, "Current") }) else null,
+                )
             }
         }
     }

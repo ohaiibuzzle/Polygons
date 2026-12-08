@@ -26,7 +26,7 @@ data class Chat(
     val agent: String = DEFAULT_AGENT,
 )
 
-data class Settings(val systemPrompt: String = "", val thinking: Boolean = true, val temperature: Float? = null, val tools: Boolean = true, val shell: Boolean = false, val autoRun: Boolean = false)
+data class Settings(val systemPrompt: String = "", val thinking: Boolean = true, val temperature: Float? = null, val tools: Boolean = true, val shell: Boolean = false, val autoRun: Boolean = false, val model: String? = null)
 
 fun Chat.toJson(): JSONObject = JSONObject()
     .put("id", id).put("title", title).put("updated", updated)
@@ -92,18 +92,19 @@ class ChatStore(root: File) {
 
 const val DEFAULT_AGENT = "default"
 
-/** One model, many personas: each agent has its own settings and its own memory folder. */
+/** Each agent has its own settings, memory folder and optionally its own model (null follows the app default). */
 data class Agent(val id: String, val name: String, val settings: Settings = Settings()) {
     val label get() = name.ifBlank { "Untitled agent" }
 }
 
 fun Agent.toJson(): JSONObject = JSONObject().put("id", id).put("name", name)
     .put("system", settings.systemPrompt).put("thinking", settings.thinking).put("tools", settings.tools).put("shell", settings.shell).put("autorun", settings.autoRun)
+    .put("model", settings.model ?: JSONObject.NULL)
     .put("temp", settings.temperature?.toDouble() ?: JSONObject.NULL)
 
 fun agentFromJson(o: JSONObject) = Agent(
     o.getString("id"), o.getString("name"),
-    Settings(o.optString("system"), o.optBoolean("thinking", true), if (o.isNull("temp")) null else o.getDouble("temp").toFloat(), o.optBoolean("tools", true), o.optBoolean("shell"), o.optBoolean("autorun")),
+    Settings(o.optString("system"), o.optBoolean("thinking", true), if (o.isNull("temp")) null else o.getDouble("temp").toFloat(), o.optBoolean("tools", true), o.optBoolean("shell"), o.optBoolean("autorun"), if (o.isNull("model")) null else o.getString("model")),
 )
 
 class AgentStore(root: File, prefs: SharedPreferences) {

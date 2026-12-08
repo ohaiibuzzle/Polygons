@@ -147,6 +147,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     var activeRepo by mutableStateOf(prefs.getString("model_repo", DEFAULT_REPO)!!)
         private set
+    /** The model agents without their own model use. */
+    var defaultRepo by mutableStateOf(prefs.getString("model_repo", DEFAULT_REPO)!!)
+        private set
     val localModels = mutableStateListOf<LocalModel>()
     var download by mutableStateOf<Download?>(null)
         private set
@@ -197,7 +200,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         refreshDevice()
         viewModelScope.launch { chats += withContext(Dispatchers.IO) { store.list() } }
         refreshMemory()
-        useModel(activeRepo, prefs.getString("model_quant", DEFAULT_QUANT)!!)
+        syncModel()
     }
 
     fun refreshDevice() {
@@ -231,7 +234,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     /** Downloads [repo] at [quant] if needed, then loads it onto the NPU with a context sized to fit. */
-    private suspend fun switchModel(repo: String, quant: String) {
+    private suspend fun switchModel(repo: String, quant: String, onLoaded: () -> Unit = {}) {
         failed = false
         val prev = activeRepo.takeIf { llm != null && it != repo }
         try {
@@ -271,7 +274,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             ctxChoice = choice
             nCtx = ctx
             onNpu = npuSupported(quant)
-            prefs.edit().putString("model_repo", repo).putString("model_quant", quant).apply()
+            onLoaded()
             status = readyStatus
             ready = true
         } catch (e: CancellationException) {
@@ -280,7 +283,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         } catch (t: Throwable) {
             Log.e(TAG, "switchModel failed", t)
             // The old model was closed to make room; put it back so the app isn't left with nothing loaded.
-            if (llm == null && prev != null) switchModel(prev, prefs.getString("model_quant", DEFAULT_QUANT)!!)
+            if (llm == null && prev != null) switchModel(prev, quantOf(prev))
             status = "Error: ${t.message}"
             failed = llm == null
             ready = llm != null
@@ -313,19 +316,46 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    private fun quantOf(repo: String) = localModels.firstOrNull { it.repo == repo }?.quant ?: prefs.getString("model_quant", DEFAULT_QUANT)!!
+
+    /** The agent's own model while it is still on the phone, otherwise the app default. */
+    private fun targetRepo() = settings.model?.takeIf { r -> localModels.any { it.repo == r } } ?: defaultRepo
+
+    /** Loads the current agent's model once any running download or load is done. */
+    private fun syncModel() {
+        val prev = downloadJob
+        downloadJob = viewModelScope.launch {
+            prev?.join()
+            ensureSdk()
+            val repo = targetRepo()
+            if (llm == null || repo != activeRepo) switchModel(repo, quantOf(repo))
+        }
+    }
+
+    /** Picking a model changes the current agent's own model if it has one, otherwise the app default. */
     fun useModel(repo: String, quant: String) {
         if (generating || downloadJob?.isActive == true) return
-        downloadJob = viewModelScope.launch { switchModel(repo, quant) }
+        val id = agent.id
+        val own = settings.model != null
+        downloadJob = viewModelScope.launch {
+            switchModel(repo, quant) {
+                if (own) agents.firstOrNull { it.id == id }?.let { saveAgent(it.copy(settings = it.settings.copy(model = repo))) }
+                else {
+                    prefs.edit().putString("model_repo", repo).putString("model_quant", quant).apply()
+                    defaultRepo = repo
+                }
+            }
+        }
     }
 
     fun setContext(n: Int?) {
         if (n == ctxChoice) return
         prefs.edit().apply { if (n == null) remove("ctx:$activeRepo") else putInt("ctx:$activeRepo", n) }.apply()
-        useModel(activeRepo, prefs.getString("model_quant", DEFAULT_QUANT)!!)
+        useModel(activeRepo, quantOf(activeRepo))
     }
 
     fun deleteModel(repo: String) {
-        if (repo == activeRepo || download?.repo == repo) return
+        if (repo == activeRepo || repo == defaultRepo || download?.repo == repo) return
         viewModelScope.launch {
             ModelManagerWrapper.remove(repo)
             prefs.edit().remove("quant:$repo").apply()
@@ -433,12 +463,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (id == chatId) newChat()
     }
 
-    fun updateSettings(s: Settings) = saveAgent(agent.copy(settings = s))
+    fun updateSettings(s: Settings) {
+        val switch = s.model != settings.model
+        saveAgent(agent.copy(settings = s))
+        if (switch) syncModel()
+    }
 
     fun renameAgent(name: String) = saveAgent(agent.copy(name = name))
 
     private fun saveAgent(a: Agent) {
-        agent = a
+        if (a.id == agent.id) agent = a
         agents[agents.indexOfFirst { it.id == a.id }] = a
         viewModelScope.launch(diskIo) { agentStore.save(a) }
     }
@@ -474,6 +508,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         agent = a
         prefs.edit().putString("agent", a.id).apply()
         tools.memory = Memory(root, a.id)
+        syncModel()
     }
 
     private fun generate() {

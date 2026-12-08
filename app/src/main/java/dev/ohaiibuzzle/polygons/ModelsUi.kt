@@ -129,12 +129,13 @@ fun ModelsScreen(vm: ChatViewModel, onBack: () -> Unit) {
             }
             group("On this phone", vm.localModels.toList()) { m ->
                 val active = m.repo == vm.activeRepo
+                val isDefault = m.repo == vm.defaultRepo
                 ListItem(
                     headlineContent = { Text(displayName(m.repo)) },
-                    supportingContent = { Text("${m.quant} · ${formatGb(m.bytes)}${if (active) " · in use" else ""}") },
+                    supportingContent = { Text(listOfNotNull(m.quant, formatGb(m.bytes), "in use".takeIf { active }, "default".takeIf { isDefault }).joinToString(" · ")) },
                     leadingContent = { RadioButton(selected = active, onClick = { vm.useModel(m.repo, m.quant) }, enabled = !vm.generating) },
                     trailingContent = {
-                        if (!active) IconButton(onClick = { vm.deleteModel(m.repo) }) { Icon(Icons.Filled.Delete, "Delete ${displayName(m.repo)}") }
+                        if (!active && !isDefault) IconButton(onClick = { vm.deleteModel(m.repo) }) { Icon(Icons.Filled.Delete, "Delete ${displayName(m.repo)}") }
                     },
                     colors = clear,
                     modifier = Modifier.clickable { vm.openDetail(m.repo) },
