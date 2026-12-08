@@ -624,6 +624,7 @@ private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) voice.start(value) else voice.denied() }
     val ctx = LocalContext.current
     Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        CommandNotice(vm.pendingCommand, vm::answerCommand)
         AnimatedVisibility(vm.summarizing || (vm.nearLimit && !vm.generating)) {
             Surface(
                 shape = RoundedCornerShape(24.dp),
@@ -718,6 +719,7 @@ private fun AgentSheet(vm: ChatViewModel, onDismiss: () -> Unit) {
             Spacer(Modifier.height(8.dp))
             SwitchItem("Thinking", "Think before replying, if the model supports it. Slower, but usually more accurate.", s.thinking) { onChange(s.copy(thinking = it)) }
             SwitchItem("Tools & memory", "Allow the model to save memories and search the web. Uses some of the context length.", s.tools) { onChange(s.copy(tools = it)) }
+            if (s.tools) SwitchItem("Linux shell", "Let the model run commands in an Alpine sandbox with its own workspace. You approve each command.", s.shell) { onChange(s.copy(shell = it)) }
             SwitchItem(
                 "Custom temperature",
                 s.temperature?.let { "%.1f · higher is more creative".format(it) } ?: "Using the model's recommended sampling",

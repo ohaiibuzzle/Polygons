@@ -45,6 +45,7 @@ private const val DEFAULT_REPO = "LiquidAI/LFM3-1.7B-GGUF"
 private const val DEFAULT_QUANT = "Q4_0"
 private const val MAX_TOOL_ROUNDS = 6
 private const val TOOLS_PROMPT = "You can use tools: long-term memory (search_memory, remember, forget) and web search. Remember lasting facts about the user without being asked. Search memory when the user refers to something you may have saved."
+private const val SHELL_PROMPT = "You also have a Linux shell (run_command) with a persistent workspace; use it when running code or tools would answer better than guessing."
 private const val TITLE_PROMPT = "Give this conversation a short title of 2 to 6 words. Reply with the title only."
 private const val SUMMARY_PROMPT = "Summarize our conversation so far for your own memory. Keep names, facts, numbers, decisions, code and open questions. Write only the summary, as short as it can be without losing them."
 
@@ -56,6 +57,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val store = ChatStore(app.filesDir)
     private val root = app.filesDir
     private val tools = Tools(Memory(root))
+    private val sandbox = Sandbox(app)
     /** Taken once per chat so a mid-chat remember() doesn't change the prompt prefix and force a full re-prefill. */
     private var memoryIndex = ""
     val notes = mutableStateListOf<Note>()
@@ -87,7 +89,25 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         page?.complete(text?.trim()?.ifEmpty { null }?.let(::capResult) ?: "The user closed the page without sharing it.")
     }
 
+    /** A run_command waiting for the user's yes or no in [answerCommand]. */
+    var pendingCommand by mutableStateOf<String?>(null)
+        private set
+    private var approval: CompletableDeferred<Boolean>? = null
+
+    fun answerCommand(run: Boolean) { approval?.complete(run) }
+
+    private suspend fun runCommand(c: ToolCall): String {
+        val cmd = c.args["command"]?.takeIf { it.isNotBlank() } ?: return "Error: missing command"
+        val d = CompletableDeferred<Boolean>().also { approval = it }
+        pendingCommand = cmd
+        val ok = try { d.await() } finally { pendingCommand = null; approval = null }
+        if (!ok) return "The user declined to run this command."
+        val agentId = agent.id
+        return withContext(Dispatchers.IO) { runCatching { sandbox.run(agentId, cmd) }.getOrElse { "Error: ${it.message}" } }
+    }
+
     private suspend fun runTool(c: ToolCall): String {
+        if (c.name == "run_command" && settings.shell) return runCommand(c)
         val out = withContext(Dispatchers.IO) { tools.run(c) }
         val url = c.args["url"]
         if (c.name != "fetch_page" || !browserFallback || stopped || url == null || !looksBlocked(out)) return out
@@ -364,6 +384,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun stop() {
         stopped = true
         page?.complete("Stopped by the user.")
+        approval?.complete(false)
         viewModelScope.launch { llm?.stopStream() }
     }
 
@@ -426,9 +447,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** Deletes the agent and its notes; its chats stay and open under Default. */
     fun deleteAgent(id: String) {
         if (generating || id == DEFAULT_AGENT) return
-        val dir = Memory(root, id).dir
+        val dirs = listOf(Memory(root, id).dir, sandbox.workspace(id))
         agents.removeAll { it.id == id }
-        viewModelScope.launch(diskIo) { agentStore.delete(id); dir.deleteRecursively() }
+        viewModelScope.launch(diskIo) { agentStore.delete(id); dirs.forEach { it.deleteRecursively() } }
         if (agent.id == id) {
             agent = agents.first()
             newChat()
@@ -481,7 +502,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val start = System.currentTimeMillis()
         var thinkMs = 0L
         try {
-            val prompt = llm.applyChatTemplate(history.toTypedArray(), TOOLS_JSON.takeIf { s.tools }, s.thinking).getOrThrow().formattedText
+            val prompt = llm.applyChatTemplate(history.toTypedArray(), toolsJson(s), s.thinking).getOrThrow().formattedText
             opensThink = format.opensThink(prompt)
             val config = GenerationConfig(maxTokens = 8192, samplerConfig = s.temperature?.let { SamplerConfig(temperature = it) })
             llm.generateStreamFlow(prompt = prompt, config = config).collect { r ->
@@ -515,7 +536,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private suspend fun nameChat(llm: LlmWrapper) {
         runCatching {
             val history = context(messages.size) + ChatMessage("user", TITLE_PROMPT)
-            val title = cleanTitle(llm.ask(history, TOOLS_JSON.takeIf { settings.tools }, 32).orEmpty()) ?: return
+            val title = cleanTitle(llm.ask(history, toolsJson(settings), 32).orEmpty()) ?: return
             val i = chats.indexOfFirst { it.id == chatId }
             if (i >= 0) chats[i] = chats[i].copy(title = title)
         }.onFailure { Log.w(TAG, "naming chat failed", it) }
@@ -537,7 +558,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     /** What the model sees: system prompt and summary, then the messages after [summaryAt], up to [end]. Full history every turn: the llama_cpp plugin matches the cached token prefix, so switching chats or editing just rolls the KV cache back. */
     private fun context(end: Int): List<ChatMessage> {
-        val memory = if (!settings.tools) "" else TOOLS_PROMPT + memoryIndex.takeIf { it.isNotEmpty() }?.let { "\n\nYour saved notes, newest first:\n$it" }.orEmpty()
+        val memory = if (!settings.tools) "" else TOOLS_PROMPT + (if (settings.shell) " $SHELL_PROMPT" else "") + memoryIndex.takeIf { it.isNotEmpty() }?.let { "\n\nYour saved notes, newest first:\n$it" }.orEmpty()
         val system = listOf(settings.systemPrompt.trim(), memory, summary.takeIf { it.isNotBlank() }?.let { "Summary of the earlier conversation:\n$it" }.orEmpty())
             .filter { it.isNotBlank() }.joinToString("\n\n")
         return buildList {

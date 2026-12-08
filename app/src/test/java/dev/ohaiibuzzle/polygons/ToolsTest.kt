@@ -1,7 +1,9 @@
 package dev.ohaiibuzzle.polygons
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.nio.file.Files
 
@@ -27,6 +29,20 @@ class ToolsTest {
         Memory(root, "work").add("work note")
         assertEquals(listOf("default note"), Memory(root).list().map { it.text })
         assertEquals(listOf("work note"), Memory(root, "work").list().map { it.text })
+    }
+
+    @Test fun shellToolOnlyWhenEnabled() {
+        assertEquals(null, toolsJson(Settings(tools = false, shell = true)))
+        assertFalse("run_command" in toolsJson(Settings())!!)
+        val names = org.json.JSONArray(toolsJson(Settings(shell = true))).let { a -> List(a.length()) { a.getJSONObject(it).getJSONObject("function").getString("name") } }
+        assertEquals("run_command", names.last())
+    }
+
+    @Test fun headTailKeepsEnds() {
+        assertEquals("short", headTail("short"))
+        val s = "a".repeat(1000) + "b".repeat(5000) + "c".repeat(1000)
+        val t = headTail(s, 100, 200)
+        assertTrue(t.startsWith("a".repeat(100) + "\n…(6700 chars cut)…\n") && t.endsWith("c".repeat(200)))
     }
 
     @Test fun parsesDuckDuckGo() {

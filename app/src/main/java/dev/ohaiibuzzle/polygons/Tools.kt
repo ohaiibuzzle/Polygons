@@ -16,6 +16,7 @@ fun ToolCall.label(): String = when (name) {
     "forget" -> "Forgot memory ${args["id"]}"
     "web_search" -> "Searched the web for “${args["query"]}”"
     "fetch_page" -> "Read ${args["url"]}"
+    "run_command" -> "Ran `${args["command"]}`"
     else -> "Called $name"
 }
 
@@ -26,6 +27,15 @@ val TOOLS_JSON = """[
 {"type":"function","function":{"name":"web_search","description":"Search the web. Returns titles, links and snippets.","parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}},
 {"type":"function","function":{"name":"fetch_page","description":"Read a web page as plain text.","parameters":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}}}
 ]"""
+
+private const val SHELL_TOOL = """{"type":"function","function":{"name":"run_command","description":"Run a shell command in your Alpine Linux sandbox, as root, in your workspace /root, which persists between chats. Install tools with apk add. The user must approve each command.","parameters":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}}}"""
+
+/** The tool list for [s], or null when tools are off. */
+fun toolsJson(s: Settings): String? = when {
+    !s.tools -> null
+    s.shell -> TOOLS_JSON.removeSuffix("]") + "," + SHELL_TOOL + "\n]"
+    else -> TOOLS_JSON
+}
 
 // Tool results land in a small context window, so every one is capped.
 private const val MAX_RESULT = 3000

@@ -26,7 +26,7 @@ data class Chat(
     val agent: String = DEFAULT_AGENT,
 )
 
-data class Settings(val systemPrompt: String = "", val thinking: Boolean = true, val temperature: Float? = null, val tools: Boolean = true)
+data class Settings(val systemPrompt: String = "", val thinking: Boolean = true, val temperature: Float? = null, val tools: Boolean = true, val shell: Boolean = false)
 
 fun Chat.toJson(): JSONObject = JSONObject()
     .put("id", id).put("title", title).put("updated", updated)
@@ -98,12 +98,12 @@ data class Agent(val id: String, val name: String, val settings: Settings = Sett
 }
 
 fun Agent.toJson(): JSONObject = JSONObject().put("id", id).put("name", name)
-    .put("system", settings.systemPrompt).put("thinking", settings.thinking).put("tools", settings.tools)
+    .put("system", settings.systemPrompt).put("thinking", settings.thinking).put("tools", settings.tools).put("shell", settings.shell)
     .put("temp", settings.temperature?.toDouble() ?: JSONObject.NULL)
 
 fun agentFromJson(o: JSONObject) = Agent(
     o.getString("id"), o.getString("name"),
-    Settings(o.optString("system"), o.optBoolean("thinking", true), if (o.isNull("temp")) null else o.getDouble("temp").toFloat(), o.optBoolean("tools", true)),
+    Settings(o.optString("system"), o.optBoolean("thinking", true), if (o.isNull("temp")) null else o.getDouble("temp").toFloat(), o.optBoolean("tools", true), o.optBoolean("shell")),
 )
 
 class AgentStore(root: File, prefs: SharedPreferences) {

@@ -1,3 +1,6 @@
+import java.net.URI
+import java.security.MessageDigest
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.plugin.compose")
@@ -7,6 +10,23 @@ plugins {
 val releaseTag = System.getenv("RELEASE_TAG")?.let {
     Regex("""v(\d+)\.(\d{1,2})(?:\.(\d{1,2}))?""").matchEntire(it) ?: error("Release tag $it must be vMAJOR.MINOR[.PATCH], minor and patch under 100")
 }
+
+// The run_command sandbox's Alpine userland, fetched at build time and verified, bundled as an asset.
+val alpineUrl = "https://dl-cdn.alpinelinux.org/alpine/v3.25/releases/aarch64/alpine-minirootfs-3.25.0-aarch64.tar.gz"
+val alpineSha256 = "d5b86450b26f7c28fd3a9384615e5b7054d1fb16addcabd8444478598dfb7672"
+val alpineDir = layout.buildDirectory.dir("generated/alpine")
+val fetchAlpine by tasks.registering {
+    val out = alpineDir.map { it.file("alpine.tgz") }
+    inputs.property("sha256", alpineSha256)
+    outputs.file(out)
+    doLast {
+        val bytes = URI(alpineUrl).toURL().readBytes()
+        val sum = MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+        check(sum == alpineSha256) { "Alpine rootfs checksum mismatch: $sum" }
+        out.get().asFile.apply { parentFile.mkdirs() }.writeBytes(bytes)
+    }
+}
+tasks.named("preBuild") { dependsOn(fetchAlpine) }
 
 android {
     namespace = "dev.ohaiibuzzle.polygons"
@@ -20,6 +40,7 @@ android {
         ndk { abiFilters += "arm64-v8a" }
     }
     buildFeatures { compose = true }
+    sourceSets["main"].assets.directories += alpineDir.get().asFile.path
     // Hexagon skels (libggml-htp-v*.so) must exist as real files on disk for FastRPC to load them.
     packaging {
         jniLibs {
