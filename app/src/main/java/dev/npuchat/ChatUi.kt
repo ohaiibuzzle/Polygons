@@ -2,10 +2,14 @@
 
 package dev.npuchat
 
+import android.Manifest
 import android.content.ClipData
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.pm.PackageManager
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.LinearEasing
@@ -507,6 +511,9 @@ private fun ThinkingBlock(m: Msg, active: Boolean) {
 
 @Composable
 private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit, onSend: () -> Unit, onCancelEdit: () -> Unit, onTune: () -> Unit) {
+    val voice = rememberVoice(onValue)
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> if (ok) voice.start(value) else voice.denied() }
+    val ctx = LocalContext.current
     Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
         AnimatedVisibility(vm.summarizing || (vm.nearLimit && !vm.generating)) {
             Surface(
@@ -542,7 +549,7 @@ private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit
                     value = value,
                     onValueChange = onValue,
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text("Ask ${displayName(vm.activeRepo)}") },
+                    placeholder = { Text(if (voice.listening) "Listening…" else voice.error ?: "Ask ${displayName(vm.activeRepo)}") },
                     maxLines = 6,
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = Color.Transparent,
@@ -551,16 +558,27 @@ private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit
                         unfocusedIndicatorColor = Color.Transparent,
                     ),
                 )
+                val mic = !vm.generating && (voice.listening || (value.isBlank() && voice.available))
                 FilledIconButton(
-                    onClick = if (vm.generating) vm::stop else onSend,
+                    onClick = when {
+                        vm.generating -> vm::stop
+                        voice.listening -> { -> voice.stop() }
+                        mic -> { ->
+                            if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) voice.start(value)
+                            else askMic.launch(Manifest.permission.RECORD_AUDIO)
+                        }
+                        else -> onSend
+                    },
                     shapes = IconButtonDefaults.shapes(),
-                    enabled = vm.generating || value.isNotBlank(),
+                    enabled = vm.generating || mic || value.isNotBlank(),
                     modifier = Modifier.size(52.dp),
                 ) {
-                    Icon(
-                        painterResource(if (vm.generating) R.drawable.ic_stop else R.drawable.ic_arrow_up),
-                        if (vm.generating) "Stop" else "Send",
-                    )
+                    when {
+                        vm.generating -> Icon(painterResource(R.drawable.ic_stop), "Stop")
+                        voice.listening -> LoadingIndicator(Modifier.size(28.dp), color = MaterialTheme.colorScheme.onPrimary)
+                        mic -> Icon(painterResource(R.drawable.ic_mic), "Voice input")
+                        else -> Icon(painterResource(R.drawable.ic_arrow_up), "Send")
+                    }
                 }
             }
         }
