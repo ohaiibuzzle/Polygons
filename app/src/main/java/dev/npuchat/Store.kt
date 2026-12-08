@@ -24,7 +24,7 @@ data class Chat(
     val tokens: Int = 0,
 )
 
-data class Settings(val systemPrompt: String = "", val thinking: Boolean = true, val temperature: Float? = null)
+data class Settings(val systemPrompt: String = "", val thinking: Boolean = true, val temperature: Float? = null, val tools: Boolean = true)
 
 fun Chat.toJson(): JSONObject = JSONObject()
     .put("id", id).put("title", title).put("updated", updated)
@@ -63,10 +63,11 @@ fun SharedPreferences.settings() = Settings(
     getString("system", "").orEmpty(),
     getBoolean("thinking", true),
     getFloat("temp", -1f).takeIf { it >= 0 },
+    getBoolean("tools", true),
 )
 
 fun SharedPreferences.save(s: Settings) = edit()
-    .putString("system", s.systemPrompt).putBoolean("thinking", s.thinking).putFloat("temp", s.temperature ?: -1f)
+    .putString("system", s.systemPrompt).putBoolean("thinking", s.thinking).putFloat("temp", s.temperature ?: -1f).putBoolean("tools", s.tools)
     .apply()
 
 data class Split(val thinking: String, val answer: String, val inThinking: Boolean)

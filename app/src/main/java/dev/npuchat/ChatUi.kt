@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.ContainedLoadingIndicator
 import androidx.compose.material3.DrawerValue
@@ -58,6 +59,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
@@ -125,6 +127,7 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var input by rememberSaveable { mutableStateOf("") }
     var showModels by rememberSaveable { mutableStateOf(false) }
+    var showMemory by rememberSaveable { mutableStateOf(false) }
     fun closeDrawer() = scope.launch { drawer.close() }
 
     BackHandler(showModels) { if (vm.detail != null) vm.closeDetail() else showModels = false }
@@ -142,6 +145,7 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
                 onNew = { vm.newChat(); input = ""; closeDrawer() },
                 onPick = { vm.openChat(it); input = ""; closeDrawer() },
                 onSettings = { showSettings = true; closeDrawer() },
+                onMemory = { showMemory = true; vm.refreshMemory(keepIndex = true); closeDrawer() },
                 onModels = { showModels = true; vm.refreshDevice(); closeDrawer() },
             )
         },
@@ -186,10 +190,11 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
         }
     }
     if (showSettings) SettingsSheet(vm) { showSettings = false }
+    if (showMemory) MemorySheet(vm) { showMemory = false }
 }
 
 @Composable
-private fun ChatDrawer(vm: ChatViewModel, onNew: () -> Unit, onPick: (String) -> Unit, onSettings: () -> Unit, onModels: () -> Unit) {
+private fun ChatDrawer(vm: ChatViewModel, onNew: () -> Unit, onPick: (String) -> Unit, onSettings: () -> Unit, onMemory: () -> Unit, onModels: () -> Unit) {
     ModalDrawerSheet {
         Text("NPU Chat", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 28.dp, top = 24.dp, bottom = 16.dp))
         ExtendedFloatingActionButton(
@@ -227,6 +232,13 @@ private fun ChatDrawer(vm: ChatViewModel, onNew: () -> Unit, onPick: (String) ->
             selected = false,
             onClick = onModels,
             modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).padding(top = 12.dp),
+        )
+        NavigationDrawerItem(
+            label = { Text("Memory & files") },
+            icon = { Icon(Icons.Filled.Star, null) },
+            selected = false,
+            onClick = onMemory,
+            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
         )
         NavigationDrawerItem(
             label = { Text("Settings") },
@@ -294,7 +306,7 @@ private fun EmptyState(model: String, onPick: (String) -> Unit) {
         Text("What's on your mind?", style = MaterialTheme.typography.headlineMedium)
         Spacer(Modifier.height(8.dp))
         Text(
-            "$model runs entirely on this phone. Nothing leaves the device.",
+            "$model runs entirely on this phone. Only web lookups it makes leave the device.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -329,6 +341,8 @@ private fun MessageList(vm: ChatViewModel, onEdit: (Int) -> Unit) {
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (m.role == "user") {
                     UserBubble(m, editing = vm.editing == i, canEdit = !vm.generating && i >= vm.summaryAt, onEdit = { onEdit(i) })
+                } else if (m.role == "tool") {
+                    ToolResult(m.content)
                 } else {
                     AssistantMessage(m, streaming = vm.generating && i == last, canRegenerate = !vm.generating && i == last && i >= vm.summaryAt, onRegenerate = vm::regenerate)
                 }
@@ -399,21 +413,31 @@ private fun UserBubble(m: Msg, editing: Boolean, canEdit: Boolean, onEdit: () ->
 @Composable
 private fun AssistantMessage(m: Msg, streaming: Boolean, canRegenerate: Boolean, onRegenerate: () -> Unit) {
     val ctx = LocalContext.current
+    val text = visibleText(m.content)
+    val calls = parseToolCalls(m.content)
     Column(Modifier.fillMaxWidth().animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())) {
         if (m.thinking.isNotEmpty()) ThinkingBlock(m, active = streaming && m.content.isEmpty())
         when {
             // shortcut: re-parses the whole reply per token, fine at this model's reply lengths; switch to rememberStreamingMarkdownState if long replies stutter.
-            m.content.isNotEmpty() -> Markdown(
-                rememberMarkdownState(m.content, retainState = true),
+            text.isNotEmpty() -> Markdown(
+                rememberMarkdownState(text, retainState = true),
                 typography = with(MaterialTheme.typography) {
                     markdownTypography(h1 = headlineSmall, h2 = titleLarge, h3 = titleMedium, h4 = titleMedium, h5 = titleSmall, h6 = titleSmall)
                 },
             )
-            streaming && m.thinking.isEmpty() -> LoadingIndicator(Modifier.size(40.dp))
+            streaming && m.thinking.isEmpty() && calls.isEmpty() -> LoadingIndicator(Modifier.size(40.dp))
         }
-        if (!streaming && m.content.isNotEmpty()) {
+        calls.forEach { c ->
+            AssistChip(
+                onClick = {},
+                label = { Text(c.label(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                leadingIcon = { Icon(painterResource(R.drawable.ic_sparkle), null, Modifier.size(16.dp)) },
+                shape = RoundedCornerShape(16.dp),
+            )
+        }
+        if (!streaming && text.isNotEmpty()) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = { copy(ctx, m.content) }) {
+                IconButton(onClick = { copy(ctx, text) }) {
                     Icon(painterResource(R.drawable.ic_copy), "Copy", Modifier.size(18.dp))
                 }
                 if (canRegenerate) IconButton(onClick = onRegenerate) {
@@ -424,6 +448,53 @@ private fun AssistantMessage(m: Msg, streaming: Boolean, canRegenerate: Boolean,
                     style = MaterialTheme.typography.labelMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(start = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ToolResult(content: String) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.clickable { open = !open }) {
+        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("Tool result", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (open) "Hide result" else "Show result", Modifier.size(18.dp))
+            }
+            if (open) Text(content, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+    }
+}
+
+@Composable
+private fun MemorySheet(vm: ChatViewModel, onDismiss: () -> Unit) {
+    val clear = ListItemDefaults.colors(containerColor = Color.Transparent)
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        LazyColumn(Modifier.padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
+            item { Text("Memory", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(12.dp)) }
+            if (vm.notes.isEmpty()) item {
+                Text("Nothing saved yet. The model saves facts here when tools are on.", Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            items(vm.notes, key = { "n" + it.id }) { n ->
+                ListItem(
+                    headlineContent = { Text(n.text) },
+                    trailingContent = { IconButton(onClick = { vm.deleteNote(n.id) }) { Icon(Icons.Filled.Delete, "Delete note") } },
+                    colors = clear,
+                    modifier = Modifier.animateItem(),
+                )
+            }
+            item { Text("Workspace files", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 12.dp, top = 20.dp, bottom = 4.dp)) }
+            if (vm.files.isEmpty()) item {
+                Text("No files yet.", Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            items(vm.files, key = { "f$it" }) { f ->
+                ListItem(
+                    headlineContent = { Text(f) },
+                    trailingContent = { IconButton(onClick = { vm.deleteFile(f) }) { Icon(Icons.Filled.Delete, "Delete file") } },
+                    colors = clear,
+                    modifier = Modifier.animateItem(),
                 )
             }
         }
@@ -548,6 +619,12 @@ private fun SettingsSheet(vm: ChatViewModel, onDismiss: () -> Unit) {
                 headlineContent = { Text("Thinking") },
                 supportingContent = { Text("Let the model reason before answering, if it supports it. Slower, usually smarter.") },
                 trailingContent = { Switch(s.thinking, { onChange(s.copy(thinking = it)) }) },
+                colors = clear,
+            )
+            ListItem(
+                headlineContent = { Text("Tools & memory") },
+                supportingContent = { Text("Let the model remember facts, use a file workspace and search the web. Uses a few hundred tokens of context.") },
+                trailingContent = { Switch(s.tools, { onChange(s.copy(tools = it)) }) },
                 colors = clear,
             )
             ListItem(

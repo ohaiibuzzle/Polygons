@@ -39,6 +39,8 @@ private const val TAG = "NPUChat"
 private const val DEFAULT_REPO = "LiquidAI/LFM3-1.7B-GGUF"
 // GenieX tags LFM3-1.7B-QAD-Q4_0.gguf as "Q4_0"; it is the only Q4_0 file in the repo.
 private const val DEFAULT_QUANT = "Q4_0"
+private const val MAX_TOOL_ROUNDS = 6
+private const val TOOLS_PROMPT = "You can use tools: long-term memory (search_memory, remember, forget), a workspace folder of text files, and web search. Remember lasting facts about the user without being asked. Search memory when the user refers to something you may have saved."
 private const val SUMMARY_PROMPT = "Summarize our conversation so far for your own memory. Keep names, facts, numbers, decisions, code and open questions. Write only the summary, as short as it can be without losing them."
 
 data class LocalModel(val repo: String, val quant: String, val bytes: Long)
@@ -47,6 +49,11 @@ data class ModelDetail(val repo: String, val files: List<GgufFile>? = null, val 
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val store = ChatStore(app.filesDir)
+    private val tools = Tools(app.filesDir)
+    /** Taken once per chat so a mid-chat remember() doesn't change the prompt prefix and force a full re-prefill. */
+    private var memoryIndex = ""
+    val notes = mutableStateListOf<Note>()
+    val files = mutableStateListOf<String>()
     private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     val chats = mutableStateListOf<Chat>()
@@ -119,6 +126,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         refreshDevice()
         viewModelScope.launch {
             chats += withContext(Dispatchers.IO) { store.list() }
+            refreshMemory()
             switchModel(activeRepo, prefs.getString("model_quant", DEFAULT_QUANT)!!)
         }
     }
@@ -294,8 +302,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun regenerate() {
-        if (generating || messages.lastOrNull()?.role != "assistant" || messages.lastIndex < summaryAt) return
-        messages.removeAt(messages.lastIndex)
+        if (generating || messages.lastOrNull()?.role != "assistant") return
+        val from = messages.indexOfLast { it.role == "user" } + 1
+        if (from <= summaryAt) return
+        messages.removeRange(from, messages.size)
         generate()
     }
 
@@ -322,6 +332,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         summary = ""
         summaryAt = 0
         tokens = 0
+        refreshMemory()
         if (ready) status = readyStatus
     }
 
@@ -336,6 +347,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         summaryAt = c.summaryAt
         // shortcut: the count was measured with whichever model answered last; tokenizers differ, so it is approximate after a model switch.
         tokens = c.tokens
+        refreshMemory()
         if (ready) status = readyStatus
     }
 
@@ -353,39 +365,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     private fun generate() {
         val llm = llm ?: return
-        val s = settings
-        val history = context(messages.size)
-        messages += Msg("assistant", "")
-        val idx = messages.lastIndex
         generating = true
+        stopped = false
         status = readyStatus
         persist()
         viewModelScope.launch {
-            val raw = StringBuilder()
-            var opensThink = false
-            val start = System.currentTimeMillis()
-            var thinkMs = 0L
             try {
-                val prompt = llm.applyChatTemplate(history.toTypedArray(), null, s.thinking).getOrThrow().formattedText
-                opensThink = prompt.trimEnd().endsWith("<think>")
-                val config = GenerationConfig(maxTokens = 8192, samplerConfig = s.temperature?.let { SamplerConfig(temperature = it) })
-                llm.generateStreamFlow(prompt = prompt, config = config).collect { r ->
-                    when (r) {
-                        is LlmStreamResult.Token -> {
-                            raw.append(r.text)
-                            val p = splitThinking(raw.toString(), opensThink)
-                            if (p.inThinking) thinkMs = System.currentTimeMillis() - start
-                            messages[idx] = messages[idx].copy(content = p.answer, thinking = p.thinking, thinkMs = thinkMs)
-                        }
-                        is LlmStreamResult.Completed -> r.profile?.let {
-                            messages[idx] = messages[idx].copy(tps = it.decodingSpeed)
-                            // Reasoning is not sent back next turn, so count only the answer.
-                            val reply = if (messages[idx].thinking.isEmpty()) it.generatedTokens.toInt() else estimateTokens(messages[idx].content)
-                            tokens = it.totalPromptTokens.toInt() + reply
-                            status = readyStatus
-                        }
-                        is LlmStreamResult.Error -> throw r.throwable
-                    }
+                for (round in 1..MAX_TOOL_ROUNDS) {
+                    val calls = reply(llm)
+                    if (calls.isEmpty() || stopped) break
+                    for (c in calls) messages += Msg("tool", withContext(Dispatchers.IO) { tools.run(c) })
+                    persist()
+                    if (calls.any { it.name in setOf("remember", "forget", "write_file") }) refreshMemory(keepIndex = true)
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "generate failed", t)
@@ -394,22 +385,61 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     status = "Out of context, reply cut off"
                 } else status = "Error: ${t.message}"
             } finally {
-                // Stopped or failed mid-reasoning: show the reasoning as the reply rather than an empty bubble.
-                val p = splitThinking(raw.toString(), opensThink)
-                if (p.inThinking) messages[idx] = messages[idx].copy(content = p.thinking, thinking = "")
                 generating = false
                 persist()
             }
         }
     }
 
+    /** Streams one assistant message and returns the tool calls in it. */
+    private suspend fun reply(llm: LlmWrapper): List<ToolCall> {
+        val s = settings
+        val history = context(messages.size)
+        messages += Msg("assistant", "")
+        val idx = messages.lastIndex
+        val raw = StringBuilder()
+        var opensThink = false
+        val start = System.currentTimeMillis()
+        var thinkMs = 0L
+        try {
+            val prompt = llm.applyChatTemplate(history.toTypedArray(), TOOLS_JSON.takeIf { s.tools }, s.thinking).getOrThrow().formattedText
+            opensThink = prompt.trimEnd().endsWith("<think>")
+            val config = GenerationConfig(maxTokens = 8192, samplerConfig = s.temperature?.let { SamplerConfig(temperature = it) })
+            llm.generateStreamFlow(prompt = prompt, config = config).collect { r ->
+                when (r) {
+                    is LlmStreamResult.Token -> {
+                        raw.append(r.text)
+                        val p = splitThinking(raw.toString(), opensThink)
+                        if (p.inThinking) thinkMs = System.currentTimeMillis() - start
+                        messages[idx] = messages[idx].copy(content = p.answer, thinking = p.thinking, thinkMs = thinkMs)
+                    }
+                    is LlmStreamResult.Completed -> r.profile?.let {
+                        messages[idx] = messages[idx].copy(tps = it.decodingSpeed)
+                        // Reasoning is not sent back next turn, so count only the answer.
+                        val reply = if (messages[idx].thinking.isEmpty()) it.generatedTokens.toInt() else estimateTokens(messages[idx].content)
+                        tokens = it.totalPromptTokens.toInt() + reply
+                        status = readyStatus
+                    }
+                    is LlmStreamResult.Error -> throw r.throwable
+                }
+            }
+        } finally {
+            // Stopped or failed mid-reasoning: show the reasoning as the reply rather than an empty bubble.
+            val p = splitThinking(raw.toString(), opensThink)
+            if (p.inThinking) messages[idx] = messages[idx].copy(content = p.thinking, thinking = "")
+        }
+        return if (s.tools) parseToolCalls(messages[idx].content) else emptyList()
+    }
+
     /** What the model sees: system prompt and summary, then the messages after [summaryAt], up to [end]. Full history every turn: the llama_cpp plugin matches the cached token prefix, so switching chats or editing just rolls the KV cache back. */
     private fun context(end: Int): List<ChatMessage> {
-        val system = listOf(settings.systemPrompt.trim(), summary.takeIf { it.isNotBlank() }?.let { "Summary of the earlier conversation:\n$it" }.orEmpty())
+        val memory = if (!settings.tools) "" else TOOLS_PROMPT + memoryIndex.takeIf { it.isNotEmpty() }?.let { "\n\nYour saved notes, newest first:\n$it" }.orEmpty()
+        val system = listOf(settings.systemPrompt.trim(), memory, summary.takeIf { it.isNotBlank() }?.let { "Summary of the earlier conversation:\n$it" }.orEmpty())
             .filter { it.isNotBlank() }.joinToString("\n\n")
         return buildList {
             if (system.isNotEmpty()) add(ChatMessage("system", system))
-            for (i in summaryAt until end) add(ChatMessage(messages[i].role, messages[i].content))
+            // Passing the reasoning back lets the template re-render tool rounds as generated, keeping the KV prefix match.
+            for (i in summaryAt until end) add(ChatMessage(messages[i].role, messages[i].content, reasoningContent = messages[i].thinking.ifEmpty { null }))
         }
     }
 
@@ -452,6 +482,23 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 persist()
             }
         }
+    }
+
+    fun refreshMemory(keepIndex: Boolean = false) {
+        viewModelScope.launch {
+            val (n, f, idx) = withContext(Dispatchers.IO) { Triple(tools.memory.list(), tools.workspace.list(), tools.memory.index()) }
+            notes.clear(); notes += n
+            files.clear(); files += f
+            if (!keepIndex) memoryIndex = idx
+        }
+    }
+
+    fun deleteNote(id: String) {
+        viewModelScope.launch { withContext(Dispatchers.IO) { tools.memory.delete(id) }; refreshMemory(keepIndex = true) }
+    }
+
+    fun deleteFile(path: String) {
+        viewModelScope.launch { withContext(Dispatchers.IO) { runCatching { tools.workspace.resolve(path).delete() } }; refreshMemory(keepIndex = true) }
     }
 
     private fun persist() {
