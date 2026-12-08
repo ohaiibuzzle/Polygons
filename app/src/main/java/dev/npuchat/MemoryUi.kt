@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
@@ -232,7 +233,7 @@ private fun NoteEditor(n: Note, onSave: (String) -> Unit, onDelete: () -> Unit, 
     val focus = remember { FocusRequester() }
     LaunchedEffect(Unit) { focus.requestFocus() }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
-        Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
+        Column(Modifier.imePadding().padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
             Text(if (n.id.isEmpty()) "New note" else "Edit note", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(16.dp))
             OutlinedTextField(

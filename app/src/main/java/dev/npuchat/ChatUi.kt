@@ -100,6 +100,7 @@ import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
 import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -663,8 +664,8 @@ private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit
 private fun AgentSheet(vm: ChatViewModel, onDismiss: () -> Unit) {
     val s = vm.settings
     val onChange = vm::updateSettings
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp).verticalScroll(rememberScrollState())) {
+    ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
+        Column(Modifier.imePadding().padding(horizontal = 24.dp).padding(bottom = 32.dp).verticalScroll(rememberScrollState())) {
             Text("Agent", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(20.dp))
             OutlinedTextField(
