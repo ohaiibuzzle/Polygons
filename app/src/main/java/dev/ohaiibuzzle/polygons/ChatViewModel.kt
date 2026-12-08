@@ -26,6 +26,7 @@ import com.geniex.sdk.bean.ModelPullInput
 import com.geniex.sdk.bean.SamplerConfig
 import com.geniex.sdk.bean.ToolCall as SdkToolCall
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.first
@@ -73,6 +74,27 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun updateAutoTitle(on: Boolean) { autoTitle = on; prefs.edit().putBoolean("auto_title", on).apply() }
     fun updateGroupByAgent(on: Boolean) { groupByAgent = on; prefs.edit().putBoolean("group_by_agent", on).apply() }
+    var browserFallback by mutableStateOf(prefs.getBoolean("browser_fallback", false))
+        private set
+    fun updateBrowserFallback(on: Boolean) { browserFallback = on; prefs.edit().putBoolean("browser_fallback", on).apply() }
+
+    /** The page fetch_page wants the user to open, while generation waits for [finishBrowsing]. */
+    var browsing by mutableStateOf<String?>(null)
+        private set
+    private var page: CompletableDeferred<String>? = null
+
+    fun finishBrowsing(text: String?) {
+        page?.complete(text?.trim()?.ifEmpty { null }?.let(::capResult) ?: "The user closed the page without sharing it.")
+    }
+
+    private suspend fun runTool(c: ToolCall): String {
+        val out = withContext(Dispatchers.IO) { tools.run(c) }
+        val url = c.args["url"]
+        if (c.name != "fetch_page" || !browserFallback || stopped || url == null || !looksBlocked(out)) return out
+        val d = CompletableDeferred<String>().also { page = it }
+        browsing = url
+        return try { d.await() } finally { browsing = null; page = null }
+    }
 
     val chats = mutableStateListOf<Chat>()
     val messages = mutableStateListOf<Msg>()
@@ -341,6 +363,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun stop() {
         stopped = true
+        page?.complete("Stopped by the user.")
         viewModelScope.launch { llm?.stopStream() }
     }
 
@@ -429,7 +452,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 for (round in 1..MAX_TOOL_ROUNDS) {
                     val calls = reply(llm)
                     if (calls.isEmpty() || stopped) break
-                    for (c in calls) messages += Msg("tool", withContext(Dispatchers.IO) { tools.run(c) })
+                    for (c in calls) messages += Msg("tool", runTool(c))
                     persist()
                     if (calls.any { it.name in setOf("remember", "forget") }) refreshMemory(keepIndex = true)
                 }

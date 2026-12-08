@@ -93,8 +93,17 @@ class Tools(var memory: Memory) {
             "fetch_page" -> htmlToText(httpGet(arg("url")))
             else -> "Unknown tool ${c.name}."
         }
-    }.getOrElse { "Error: ${it.message}" }.let { if (it.length > MAX_RESULT) it.take(MAX_RESULT) + "\n…(cut off)" else it }
+    }.getOrElse { "Error: ${it.message}" }.let(::capResult)
 }
+
+fun capResult(s: String) = if (s.length > MAX_RESULT) s.take(MAX_RESULT) + "\n…(cut off)" else s
+
+private val challenge = Regex("captcha|just a moment|verify you are human|are you a robot|enable javascript|checking your browser", RegexOption.IGNORE_CASE)
+
+/** Whether a fetch_page result looks like a bot wall or a JavaScript-only shell that a real browser could get past. */
+fun looksBlocked(result: String) = result.isBlank() || result.matches(Regex("Error: HTTP (401|403|429|503)")) ||
+    // Challenge pages are short; long articles that merely mention captchas are left alone.
+    (!result.startsWith("Error:") && result.length < 1500 && challenge.containsMatchIn(result))
 
 private const val MAX_PAGE = 1 shl 20
 

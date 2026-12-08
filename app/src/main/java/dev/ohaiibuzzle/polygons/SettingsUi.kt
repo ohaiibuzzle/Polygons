@@ -36,6 +36,7 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
     val rows = listOf(
         Triple("Auto-title chats", "Rename the chat based on context from the first reply.", vm.autoTitle to vm::updateAutoTitle),
         Triple("Group chats by agent", "Group chats in the sidebar by agent.", vm.groupByAgent to vm::updateGroupByAgent),
+        Triple("Open blocked pages", "When a page needs a captcha or JavaScript, open it so you can get through and share it with the model.", vm.browserFallback to vm::updateBrowserFallback),
     )
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),

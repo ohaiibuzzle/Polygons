@@ -34,4 +34,11 @@ class ToolsTest {
             <a class="result__snippet" href="#">Snippet &amp; more</a>"""
         assertEquals(listOf(Triple("Example A", "https://example.com/a", "Snippet & more")), parseDdg(html))
     }
+
+    @Test fun blockedPages() {
+        assert(looksBlocked("Error: HTTP 403") && looksBlocked("Error: HTTP 503") && looksBlocked(""))
+        assert(looksBlocked("Just a moment...\nChecking your browser before accessing example.com"))
+        assert(!looksBlocked("Error: HTTP 404") && !looksBlocked("Error: private network addresses are blocked"))
+        assert(!looksBlocked("How CAPTCHA works. " + "Long article text. ".repeat(100)))
+    }
 }

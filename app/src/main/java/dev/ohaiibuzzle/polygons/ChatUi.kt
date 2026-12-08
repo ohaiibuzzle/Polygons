@@ -164,6 +164,10 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
     BackHandler(drawer.isOpen) { closeDrawer() }
     BackHandler(showAgents) { showAgents = false }
     BackHandler(showAppSettings) { showAppSettings = false }
+    vm.browsing?.let {
+        BrowserScreen(it, vm::finishBrowsing)
+        return
+    }
     if (showAppSettings) {
         SettingsScreen(vm) { showAppSettings = false }
         return
