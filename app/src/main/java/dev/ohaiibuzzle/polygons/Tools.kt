@@ -1,4 +1,4 @@
-package dev.npuchat
+package dev.ohaiibuzzle.polygons
 
 import java.io.File
 import java.net.HttpURLConnection

@@ -1,6 +1,6 @@
 @file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 
-package dev.npuchat
+package dev.ohaiibuzzle.polygons
 
 import android.Manifest
 import android.content.ClipData
@@ -190,7 +190,7 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
                     title = {
                         Column(horizontalAlignment = Alignment.CenterHorizontally) {
                             Text(
-                                vm.chats.firstOrNull { it.id == vm.chatId }?.title ?: "NPU Chat",
+                                vm.chats.firstOrNull { it.id == vm.chatId }?.title ?: "Polygons",
                                 style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
                             AgentModelPill(vm, onManage = { showAgents = true }, onModels = { showModels = true; vm.refreshDevice() })
@@ -258,7 +258,7 @@ private fun ChatDrawer(vm: ChatViewModel, open: Boolean, onPick: (String) -> Uni
                 )
                 IconButton(onClick = { searching = false; query = "" }) { Icon(Icons.Filled.Close, "Close search") }
             } else {
-                Text("NPU Chat", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                Text("Polygons", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
                 IconButton(onClick = { searching = true }) { Icon(Icons.Filled.Search, "Search chats") }
             }
         }

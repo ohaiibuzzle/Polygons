@@ -1,4 +1,4 @@
-package dev.npuchat
+package dev.ohaiibuzzle.polygons
 
 import android.app.ActivityManager
 import android.app.Application
@@ -35,7 +35,7 @@ import java.io.File
 import java.util.UUID
 import kotlin.coroutines.resume
 
-private const val TAG = "NPUChat"
+private const val TAG = "Polygons"
 private const val DEFAULT_REPO = "LiquidAI/LFM3-1.7B-GGUF"
 // GenieX tags LFM3-1.7B-QAD-Q4_0.gguf as "Q4_0"; it is the only Q4_0 file in the repo.
 private const val DEFAULT_QUANT = "Q4_0"

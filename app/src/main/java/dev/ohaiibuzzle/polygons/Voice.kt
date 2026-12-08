@@ -1,4 +1,4 @@
-package dev.npuchat
+package dev.ohaiibuzzle.polygons
 
 import android.content.ComponentName
 import android.content.Context

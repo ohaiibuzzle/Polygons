@@ -1,4 +1,4 @@
-package dev.npuchat
+package dev.ohaiibuzzle.polygons
 
 import org.junit.Assert.assertEquals
 import org.junit.Test

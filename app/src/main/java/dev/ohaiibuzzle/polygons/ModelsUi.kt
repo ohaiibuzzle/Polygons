@@ -1,6 +1,6 @@
 @file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
 
-package dev.npuchat
+package dev.ohaiibuzzle.polygons
 
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement

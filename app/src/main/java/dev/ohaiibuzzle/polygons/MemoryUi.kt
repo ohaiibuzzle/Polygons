@@ -1,6 +1,6 @@
 @file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class)
 
-package dev.npuchat
+package dev.ohaiibuzzle.polygons
 
 import android.text.format.DateUtils
 import androidx.compose.foundation.background

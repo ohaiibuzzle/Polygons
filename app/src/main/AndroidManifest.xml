@@ -8,7 +8,8 @@
         </intent>
     </queries>
     <application
-        android:label="NPU Chat"
+        android:icon="@mipmap/ic_launcher"
+        android:label="Polygons"
         android:largeHeap="true"
         android:theme="@android:style/Theme.Material.NoActionBar">
         <activity
@@ -20,7 +21,7 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <intent-filter android:label="Ask NPU Chat">
+            <intent-filter android:label="Ask Polygons">
                 <action android:name="android.intent.action.PROCESS_TEXT" />
                 <category android:name="android.intent.category.DEFAULT" />
                 <data android:mimeType="text/plain" />

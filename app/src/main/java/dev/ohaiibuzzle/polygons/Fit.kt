@@ -1,4 +1,4 @@
-package dev.npuchat
+package dev.ohaiibuzzle.polygons
 
 private const val GiB = 1L shl 30
 private const val MiB = 1L shl 20

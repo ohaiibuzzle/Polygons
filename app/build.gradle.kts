@@ -4,10 +4,10 @@ plugins {
 }
 
 android {
-    namespace = "dev.npuchat"
+    namespace = "dev.ohaiibuzzle.polygons"
     compileSdk { version = release(37) { minorApiLevel = 1 } }
     defaultConfig {
-        applicationId = "dev.npuchat"
+        applicationId = "dev.ohaiibuzzle.polygons"
         minSdk = 31
         targetSdk = 36
         versionCode = 1
