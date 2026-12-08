@@ -25,7 +25,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
@@ -35,6 +34,7 @@ import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.FilledTonalButton
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
@@ -53,9 +53,9 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -64,15 +64,11 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.material3.FilterChip
 
 private fun <T> LazyListScope.group(title: String, list: List<T>, row: @Composable (T) -> Unit) {
     if (list.isEmpty()) return
     item(key = "h:$title") {
-        Text(
-            title, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-            modifier = Modifier.padding(start = 28.dp, top = 20.dp, bottom = 8.dp),
-        )
+        SectionTitle(title, Modifier.padding(start = 28.dp, top = 20.dp, bottom = 8.dp))
     }
     itemsIndexed(list, key = { _, it -> "$title:$it" }) { i, it ->
         Surface(
@@ -94,7 +90,7 @@ fun ModelsScreen(vm: ChatViewModel, onBack: () -> Unit) {
             LargeFlexibleTopAppBar(
                 title = { Text("Models") },
                 subtitle = { Text("This phone: ${formatGb(vm.totalRam)} RAM · ${formatGb(vm.freeStorage)} free") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                navigationIcon = { BackButton(onBack) },
                 scrollBehavior = scroll,
             )
         },
@@ -113,7 +109,7 @@ fun ModelsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                     keyboardActions = KeyboardActions(onSearch = { vm.search(query) }),
                 )
             }
-            vm.download?.let { d -> item(key = "dl") { DownloadBanner(d, vm::cancelDownload) } }
+            vm.download?.let { d -> item(key = "dl") { DownloadBanner(d) } }
             if (vm.searching) item(key = "searching") {
                 Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) { LoadingIndicator() }
             }
@@ -127,7 +123,7 @@ fun ModelsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                         supportingContent = { Text("%,d downloads".format(m.downloads)) },
                         trailingContent = { Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null) },
                         colors = clear,
-                        modifier = Modifier.clickableRow { vm.openDetail(m.repo) },
+                        modifier = Modifier.clickable { vm.openDetail(m.repo) },
                     )
                 }
             }
@@ -141,7 +137,7 @@ fun ModelsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                         if (!active) IconButton(onClick = { vm.deleteModel(m.repo) }) { Icon(Icons.Filled.Delete, "Delete ${displayName(m.repo)}") }
                     },
                     colors = clear,
-                    modifier = Modifier.clickableRow { vm.openDetail(m.repo) },
+                    modifier = Modifier.clickable { vm.openDetail(m.repo) },
                 )
             }
             if (vm.ready && vm.ctxOptions.isNotEmpty()) item(key = "ctx") {
@@ -181,7 +177,7 @@ fun ModelsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                         else Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, null)
                     },
                     colors = clear,
-                    modifier = Modifier.clickableRow { vm.openDetail(c.repo) },
+                    modifier = Modifier.clickable { vm.openDetail(c.repo) },
                 )
             }
         }
@@ -189,7 +185,11 @@ fun ModelsScreen(vm: ChatViewModel, onBack: () -> Unit) {
 }
 
 @Composable
-private fun DownloadBanner(d: Download, onCancel: () -> Unit) {
+internal fun Progress(p: Float?) =
+    if (p != null) LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth()) else LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+
+@Composable
+private fun DownloadBanner(d: Download) {
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.secondaryContainer,
@@ -201,9 +201,7 @@ private fun DownloadBanner(d: Download, onCancel: () -> Unit) {
                 d.progress?.let { Text("${(it * 100).toInt()}%", style = MaterialTheme.typography.labelLarge) }
             }
             Spacer(Modifier.height(12.dp))
-            if (d.progress != null) LinearWavyProgressIndicator(progress = { d.progress }, modifier = Modifier.fillMaxWidth())
-            else LinearWavyProgressIndicator(Modifier.fillMaxWidth())
-            OutlinedButton(onClick = onCancel, modifier = Modifier.align(Alignment.End).padding(top = 8.dp)) { Text("Cancel") }
+            Progress(d.progress)
         }
     }
 }
@@ -217,7 +215,7 @@ fun ModelDetailScreen(vm: ChatViewModel, d: ModelDetail, onBack: () -> Unit) {
             MediumFlexibleTopAppBar(
                 title = { Text(displayName(d.repo), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 subtitle = { Text(d.repo, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                navigationIcon = { BackButton(onBack) },
                 scrollBehavior = scroll,
             )
         },
@@ -247,10 +245,7 @@ fun ModelDetailScreen(vm: ChatViewModel, d: ModelDetail, onBack: () -> Unit) {
                         item(key = "rec") { QuantCard(vm, d.repo, r, recommended = true, local = local) }
                     }
                     item(key = "all") {
-                        Text(
-                            "All files", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.padding(start = 28.dp, top = 20.dp, bottom = 4.dp),
-                        )
+                        SectionTitle("All files", Modifier.padding(start = 28.dp, top = 20.dp, bottom = 4.dp))
                     }
                     estimates.filter { it != rec }.forEach { e ->
                         item(key = e.quant) { QuantCard(vm, d.repo, e, recommended = false, local = local) }
@@ -343,12 +338,7 @@ private fun QuantCard(vm: ChatViewModel, repo: String, e: Estimate, recommended:
             Spacer(Modifier.height(10.dp))
             when {
                 active -> FilledTonalButton(onClick = {}, enabled = false, modifier = Modifier.align(Alignment.End)) { Text("In use") }
-                downloading -> {
-                    val p = vm.download?.progress
-                    if (p != null) LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
-                    else LinearWavyProgressIndicator(Modifier.fillMaxWidth())
-                    OutlinedButton(onClick = vm::cancelDownload, modifier = Modifier.align(Alignment.End).padding(top = 8.dp)) { Text("Cancel") }
-                }
+                downloading -> Progress(vm.download?.progress)
                 else -> {
                     val enabled = !vm.generating && vm.download == null && e.verdict != Verdict.NO_SPACE
                     val label = if (downloaded) "Use" else "Download"
@@ -360,5 +350,3 @@ private fun QuantCard(vm: ChatViewModel, repo: String, e: Estimate, recommended:
         }
     }
 }
-
-private fun Modifier.clickableRow(onClick: () -> Unit) = clickable(onClick = onClick)

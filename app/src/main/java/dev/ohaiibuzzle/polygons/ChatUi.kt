@@ -77,9 +77,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.InputChip
-import androidx.compose.material3.LinearWavyProgressIndicator
-import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
@@ -93,7 +90,6 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SuggestionChip
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
@@ -102,13 +98,13 @@ import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -133,6 +129,14 @@ private val quickActions = listOf(
     "Translate" to "Translate this into English.",
     "Proofread" to "Proofread this. Reply with the corrected text only.",
 )
+@Composable
+private fun bareFieldColors() = TextFieldDefaults.colors(
+    focusedContainerColor = Color.Transparent,
+    unfocusedContainerColor = Color.Transparent,
+    focusedIndicatorColor = Color.Transparent,
+    unfocusedIndicatorColor = Color.Transparent,
+)
+
 private val suggestions = listOf("Explain how an NPU works", "Write a haiku about the sea", "Plan a cosy weekend", "Give me a quick pasta recipe")
 
 @Composable
@@ -146,6 +150,8 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
     var showAgents by rememberSaveable { mutableStateOf(false) }
     var showAppSettings by rememberSaveable { mutableStateOf(false) }
     fun closeDrawer() = scope.launch { drawer.close() }
+    fun openModels() { showModels = true; vm.refreshDevice() }
+    fun openMemory() { showMemory = true; vm.refreshMemory(keepIndex = true) }
 
     BackHandler(showModels) { if (vm.detail != null) vm.closeDetail() else showModels = false }
     BackHandler(showMemory) { showMemory = false }
@@ -177,10 +183,10 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
                 vm,
                 open = drawer.currentValue == DrawerValue.Open,
                 onPick = { vm.openChat(it); input = ""; closeDrawer() },
-                onMemory = { showMemory = true; vm.refreshMemory(keepIndex = true); closeDrawer() },
+                onMemory = { openMemory(); closeDrawer() },
                 onAgents = { showAgents = true; closeDrawer() },
                 onSettings = { showAppSettings = true; closeDrawer() },
-                onModels = { showModels = true; vm.refreshDevice(); closeDrawer() },
+                onModels = { openModels(); closeDrawer() },
             )
         },
     ) {
@@ -193,7 +199,7 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
                                 vm.chats.firstOrNull { it.id == vm.chatId }?.title ?: "Polygons",
                                 style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
-                            AgentModelPill(vm, onManage = { showAgents = true }, onModels = { showModels = true; vm.refreshDevice() })
+                            AgentModelPill(vm, onManage = { showAgents = true }, onModels = ::openModels)
                             Text(
                                 vm.status,
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -221,10 +227,10 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
         ) { pad ->
             Box(Modifier.padding(pad).fillMaxSize()) {
                 when {
-                    !vm.ready -> LoadingPane(vm) { showModels = true; vm.refreshDevice() }
+                    !vm.ready -> LoadingPane(vm, ::openModels)
                     vm.attachment != null -> SharedText(vm.attachment!!, vm.ready && !vm.generating, vm::send) { vm.attachment = null }
                     vm.messages.isEmpty() -> EmptyState(vm::send)
-                    else -> MessageList(vm, onEdit = { i -> vm.startEdit(i)?.let { input = it } }, onMemory = { showMemory = true; vm.refreshMemory(keepIndex = true) })
+                    else -> MessageList(vm, onEdit = { i -> vm.startEdit(i)?.let { input = it } }, onMemory = ::openMemory)
                 }
             }
         }
@@ -249,12 +255,7 @@ private fun ChatDrawer(vm: ChatViewModel, open: Boolean, onPick: (String) -> Uni
                     modifier = Modifier.weight(1f).focusRequester(focus),
                     placeholder = { Text("Search chats") },
                     singleLine = true,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                    ),
+                    colors = bareFieldColors(),
                 )
                 IconButton(onClick = { searching = false; query = "" }) { Icon(Icons.Filled.Close, "Close search") }
             } else {
@@ -308,38 +309,23 @@ private fun ChatDrawer(vm: ChatViewModel, open: Boolean, onPick: (String) -> Uni
             }
         }
         HorizontalDivider(Modifier.padding(horizontal = 28.dp))
-        NavigationDrawerItem(
-            label = { Text("Models") },
-            badge = { Text(displayName(vm.activeRepo), style = MaterialTheme.typography.labelMedium) },
-            icon = { Icon(painterResource(R.drawable.ic_sparkle), null) },
-            selected = false,
-            onClick = onModels,
-            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).padding(top = 12.dp),
-        )
-        NavigationDrawerItem(
-            label = { Text("Agents") },
-            badge = { Text(vm.agent.label, style = MaterialTheme.typography.labelMedium) },
-            icon = { Icon(Icons.Filled.Person, null) },
-            selected = false,
-            onClick = onAgents,
-            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
-        )
-        NavigationDrawerItem(
-            label = { Text("Memory") },
-            icon = { Icon(Icons.Filled.Star, null) },
-            selected = false,
-            onClick = onMemory,
-            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
-        )
-        NavigationDrawerItem(
-            label = { Text("Settings") },
-            icon = { Icon(Icons.Filled.Settings, null) },
-            selected = false,
-            onClick = onSettings,
-            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).padding(bottom = 12.dp),
-        )
+        DrawerLink("Models", { Icon(painterResource(R.drawable.ic_sparkle), null) }, onModels, Modifier.padding(top = 12.dp), displayName(vm.activeRepo))
+        DrawerLink("Agents", { Icon(Icons.Filled.Person, null) }, onAgents, badge = vm.agent.label)
+        DrawerLink("Memory", { Icon(Icons.Filled.Star, null) }, onMemory)
+        DrawerLink("Settings", { Icon(Icons.Filled.Settings, null) }, onSettings, Modifier.padding(bottom = 12.dp))
     }
 }
+
+@Composable
+private fun DrawerLink(label: String, icon: @Composable () -> Unit, onClick: () -> Unit, modifier: Modifier = Modifier, badge: String? = null) =
+    NavigationDrawerItem(
+        label = { Text(label) },
+        badge = badge?.let { { Text(it, style = MaterialTheme.typography.labelMedium) } },
+        icon = icon,
+        selected = false,
+        onClick = onClick,
+        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).then(modifier),
+    )
 
 @Composable
 private fun LoadingPane(vm: ChatViewModel, onChooseModel: () -> Unit) {
@@ -364,8 +350,7 @@ private fun LoadingPane(vm: ChatViewModel, onChooseModel: () -> Unit) {
         Text(vm.status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
         if (d != null) {
             Spacer(Modifier.height(28.dp))
-            if (d.progress != null) LinearWavyProgressIndicator(progress = { d.progress }, modifier = Modifier.fillMaxWidth())
-            else LinearWavyProgressIndicator(Modifier.fillMaxWidth())
+            Progress(d.progress)
         }
         if (vm.failed || d != null) {
             Spacer(Modifier.height(24.dp))
@@ -652,12 +637,7 @@ private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit
                     modifier = Modifier.weight(1f),
                     placeholder = { Text(if (voice.listening) "Listening…" else voice.error ?: if (vm.attachment != null) "Or ask about it…" else "Ask ${if (vm.agent.id == DEFAULT_AGENT) displayName(vm.activeRepo) else vm.agent.label}") },
                     maxLines = 6,
-                    colors = TextFieldDefaults.colors(
-                        focusedContainerColor = Color.Transparent,
-                        unfocusedContainerColor = Color.Transparent,
-                        focusedIndicatorColor = Color.Transparent,
-                        unfocusedIndicatorColor = Color.Transparent,
-                    ),
+                    colors = bareFieldColors(),
                 )
                 val mic = !vm.generating && (voice.listening || (value.isBlank() && voice.available))
                 FilledIconButton(
@@ -713,25 +693,13 @@ private fun AgentSheet(vm: ChatViewModel, onDismiss: () -> Unit) {
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
-            val clear = ListItemDefaults.colors(containerColor = Color.Transparent)
-            ListItem(
-                headlineContent = { Text("Thinking") },
-                supportingContent = { Text("Think before replying, if the model supports it. Slower, but usually more accurate.") },
-                trailingContent = { Switch(s.thinking, { onChange(s.copy(thinking = it)) }) },
-                colors = clear,
-            )
-            ListItem(
-                headlineContent = { Text("Tools & memory") },
-                supportingContent = { Text("Allow the model to save memories and search the web. Uses some of the context length.") },
-                trailingContent = { Switch(s.tools, { onChange(s.copy(tools = it)) }) },
-                colors = clear,
-            )
-            ListItem(
-                headlineContent = { Text("Custom temperature") },
-                supportingContent = { Text(s.temperature?.let { "%.1f · higher is more creative".format(it) } ?: "Using the model's recommended sampling") },
-                trailingContent = { Switch(s.temperature != null, { onChange(s.copy(temperature = if (it) 0.7f else null)) }) },
-                colors = clear,
-            )
+            SwitchItem("Thinking", "Think before replying, if the model supports it. Slower, but usually more accurate.", s.thinking) { onChange(s.copy(thinking = it)) }
+            SwitchItem("Tools & memory", "Allow the model to save memories and search the web. Uses some of the context length.", s.tools) { onChange(s.copy(tools = it)) }
+            SwitchItem(
+                "Custom temperature",
+                s.temperature?.let { "%.1f · higher is more creative".format(it) } ?: "Using the model's recommended sampling",
+                s.temperature != null,
+            ) { onChange(s.copy(temperature = if (it) 0.7f else null)) }
             s.temperature?.let { t ->
                 Slider(value = t, onValueChange = { onChange(s.copy(temperature = it)) }, valueRange = 0f..1.5f, steps = 14)
             }

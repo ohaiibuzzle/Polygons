@@ -32,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 import java.util.UUID
 import kotlin.coroutines.resume
 
@@ -57,8 +58,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     val notes = mutableStateListOf<Note>()
     private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
     private val agentStore = AgentStore(app.filesDir, prefs)
-    /** Agent writes in order: they happen per keystroke and share one tmp file. */
-    private val agentIo = Dispatchers.IO.limitedParallelism(1)
+    // Chat and agent saves each reuse one tmp file per id, so all disk writes go through one thread in order.
+    private val diskIo = Dispatchers.IO.limitedParallelism(1)
     val agents = mutableStateListOf<Agent>().apply { addAll(agentStore.list()) }
     var agent by mutableStateOf(agents.firstOrNull { it.id == prefs.getString("agent", DEFAULT_AGENT) } ?: agents.first())
         private set
@@ -83,7 +84,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         private set
     var generating by mutableStateOf(false)
         private set
-    /** Index of the user message being edited, or null. */
     var editing by mutableStateOf<Int?>(null)
         private set
 
@@ -136,11 +136,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     init {
         tools.memory = Memory(root, agent.id)
         refreshDevice()
-        viewModelScope.launch {
-            chats += withContext(Dispatchers.IO) { store.list() }
-            refreshMemory()
-            switchModel(activeRepo, prefs.getString("model_quant", DEFAULT_QUANT)!!)
-        }
+        viewModelScope.launch { chats += withContext(Dispatchers.IO) { store.list() } }
+        refreshMemory()
+        useModel(activeRepo, prefs.getString("model_quant", DEFAULT_QUANT)!!)
     }
 
     fun refreshDevice() {
@@ -154,8 +152,9 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (sdkReady) return
         suspendCancellableCoroutine { cont ->
             GenieXSdk.getInstance().init(getApplication(), object : GenieXSdk.InitCallback {
-                override fun onSuccess() = cont.resume(Unit)
-                override fun onFailure(reason: String) = cont.resume(Unit).also { Log.w(TAG, "init: $reason") }
+                override fun onSuccess() { if (cont.isActive) cont.resume(Unit) }
+                // Always reports the QAIRT plugin we strip from the APK as missing; the llama.cpp runtime still works.
+                override fun onFailure(reason: String) { Log.w(TAG, "init: $reason"); if (cont.isActive) cont.resume(Unit) }
             })
         }
         sdkReady = true
@@ -175,6 +174,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** Downloads [repo] at [quant] if needed, then loads it onto the NPU with a context sized to fit. */
     private suspend fun switchModel(repo: String, quant: String) {
         failed = false
+        val prev = activeRepo.takeIf { llm != null && it != repo }
         try {
             ensureSdk()
             val name = displayName(repo)
@@ -219,12 +219,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             failed = llm == null
         } catch (t: Throwable) {
             Log.e(TAG, "switchModel failed", t)
+            // The old model was closed to make room; put it back so the app isn't left with nothing loaded.
+            if (llm == null && prev != null) switchModel(prev, prefs.getString("model_quant", DEFAULT_QUANT)!!)
             status = "Error: ${t.message}"
             failed = llm == null
             ready = llm != null
         }
     }
 
+    // No cancel: GenieX checks for it only in its progress callback, which fires between files, so a cancelled pull keeps downloading the current multi-GB file anyway.
     private suspend fun pull(repo: String, quant: String) {
         val name = displayName(repo)
         download = Download(repo, quant, 0f)
@@ -261,10 +264,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         useModel(activeRepo, prefs.getString("model_quant", DEFAULT_QUANT)!!)
     }
 
-    fun cancelDownload() {
-        downloadJob?.cancel()
-    }
-
     fun deleteModel(repo: String) {
         if (repo == activeRepo || download?.repo == repo) return
         viewModelScope.launch {
@@ -291,9 +290,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    fun closeDetail() {
-        detail = null
-    }
+    fun closeDetail() { detail = null }
 
     fun search(query: String) {
         if (query.isBlank()) { searchResults = null; return }
@@ -304,7 +301,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Text from another app, sent along with the next message. */
     var attachment by mutableStateOf<String?>(null)
 
     fun attach(text: String) {
@@ -337,9 +333,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         return messages[index].content
     }
 
-    fun cancelEdit() {
-        editing = null
-    }
+    fun cancelEdit() { editing = null }
 
     fun stop() {
         stopped = true
@@ -347,30 +341,25 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     }
 
     fun newChat() {
-        if (generating) return
-        useAgent(agent)
-        chatId = null
-        editing = null
-        messages.clear()
-        summary = ""
-        summaryAt = 0
-        tokens = 0
-        refreshMemory()
-        if (ready) status = readyStatus
+        if (!generating) show(null, agent)
     }
 
     fun openChat(id: String) {
         if (generating) return
         val c = chats.firstOrNull { it.id == id } ?: return
-        useAgent(agents.firstOrNull { it.id == c.agent } ?: agents.first())
-        chatId = id
+        show(c, agents.firstOrNull { it.id == c.agent } ?: agents.first())
+    }
+
+    private fun show(c: Chat?, a: Agent) {
+        useAgent(a)
+        chatId = c?.id
         editing = null
         messages.clear()
-        messages += c.messages
-        summary = c.summary
-        summaryAt = c.summaryAt
+        messages += c?.messages.orEmpty()
+        summary = c?.summary.orEmpty()
+        summaryAt = c?.summaryAt ?: 0
         // shortcut: the count was measured with whichever model answered last; tokenizers differ, so it is approximate after a model switch.
-        tokens = c.tokens
+        tokens = c?.tokens ?: 0
         refreshMemory()
         if (ready) status = readyStatus
     }
@@ -378,7 +367,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun deleteChat(id: String) {
         if (generating && id == chatId) return
         chats.removeAll { it.id == id }
-        viewModelScope.launch(Dispatchers.IO) { store.delete(id) }
+        viewModelScope.launch(diskIo) { store.delete(id) }
         if (id == chatId) newChat()
     }
 
@@ -389,7 +378,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private fun saveAgent(a: Agent) {
         agent = a
         agents[agents.indexOfFirst { it.id == a.id }] = a
-        viewModelScope.launch(agentIo) { agentStore.save(a) }
+        viewModelScope.launch(diskIo) { agentStore.save(a) }
     }
 
     /** Switching agent starts a fresh chat: a chat keeps the agent it began with. */
@@ -403,7 +392,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (generating) return
         val a = Agent(UUID.randomUUID().toString().take(8), "New agent")
         agents += a
-        viewModelScope.launch(agentIo) { agentStore.save(a) }
+        viewModelScope.launch(diskIo) { agentStore.save(a) }
         selectAgent(a.id)
     }
 
@@ -412,7 +401,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (generating || id == DEFAULT_AGENT) return
         val dir = Memory(root, id).dir
         agents.removeAll { it.id == id }
-        viewModelScope.launch(agentIo) { agentStore.delete(id); dir.deleteRecursively() }
+        viewModelScope.launch(diskIo) { agentStore.delete(id); dir.deleteRecursively() }
         if (agent.id == id) {
             agent = agents.first()
             newChat()
@@ -476,7 +465,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                         if (p.inThinking) thinkMs = System.currentTimeMillis() - start
                         messages[idx] = messages[idx].copy(content = p.answer, thinking = p.thinking, thinkMs = thinkMs)
                     }
-                    is LlmStreamResult.Completed -> r.profile?.let {
+                    is LlmStreamResult.Completed -> r.profile.let {
                         messages[idx] = messages[idx].copy(tps = it.decodingSpeed)
                         // Reasoning is not sent back next turn, so count only the answer.
                         val reply = if (messages[idx].thinking.isEmpty()) it.generatedTokens.toInt() else estimateTokens(messages[idx].content)
@@ -490,29 +479,33 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             // Stopped or failed mid-reasoning: show the reasoning as the reply rather than an empty bubble.
             val p = splitThinking(raw.toString(), opensThink)
             if (p.inThinking) messages[idx] = messages[idx].copy(content = p.thinking, thinking = "")
+            if (messages[idx].content.isBlank() && messages[idx].thinking.isBlank()) messages.removeAt(idx)
         }
-        return if (s.tools) parseToolCalls(messages[idx].content) else emptyList()
+        return if (s.tools) parseToolCalls(messages.getOrNull(idx)?.content.orEmpty()) else emptyList()
     }
 
     /** Asks the model for a title after the first reply. Same template arguments as [reply], so the cached prefix covers everything but the request. */
     private suspend fun nameChat(llm: LlmWrapper) {
-        val s = settings
-        val history = context(messages.size) + ChatMessage("user", TITLE_PROMPT)
-        val raw = StringBuilder()
         runCatching {
-            val prompt = llm.applyChatTemplate(history.toTypedArray(), TOOLS_JSON.takeIf { s.tools }, false).getOrThrow().formattedText
-            llm.generateStreamFlow(prompt = prompt, config = GenerationConfig(maxTokens = 32)).collect { r ->
-                when (r) {
-                    is LlmStreamResult.Token -> raw.append(r.text)
-                    is LlmStreamResult.Error -> throw r.throwable
-                    is LlmStreamResult.Completed -> Unit
-                }
-            }
-            val p = splitThinking(raw.toString(), prompt.trimEnd().endsWith("<think>"))
-            val title = cleanTitle(if (p.inThinking) "" else p.answer) ?: return
+            val history = context(messages.size) + ChatMessage("user", TITLE_PROMPT)
+            val title = cleanTitle(llm.ask(history, TOOLS_JSON.takeIf { settings.tools }, 32).orEmpty()) ?: return
             val i = chats.indexOfFirst { it.id == chatId }
-            if (i >= 0) chats[i] = chats[i].copy(title = title).also { c -> viewModelScope.launch(Dispatchers.IO) { store.save(c) } }
+            if (i >= 0) chats[i] = chats[i].copy(title = title)
         }.onFailure { Log.w(TAG, "naming chat failed", it) }
+    }
+
+    /** Runs one non-streamed request and returns the answer, or null if it never left the reasoning block. */
+    private suspend fun LlmWrapper.ask(history: List<ChatMessage>, tools: String?, maxTokens: Int): String? {
+        val prompt = applyChatTemplate(history.toTypedArray(), tools, false).getOrThrow().formattedText
+        val raw = StringBuilder()
+        generateStreamFlow(prompt = prompt, config = GenerationConfig(maxTokens = maxTokens)).collect { r ->
+            when (r) {
+                is LlmStreamResult.Token -> raw.append(r.text)
+                is LlmStreamResult.Error -> throw r.throwable
+                is LlmStreamResult.Completed -> Unit
+            }
+        }
+        return splitThinking(raw.toString(), prompt.trimEnd().endsWith("<think>")).takeUnless { it.inThinking }?.answer
     }
 
     /** What the model sees: system prompt and summary, then the messages after [summaryAt], up to [end]. Full history every turn: the llama_cpp plugin matches the cached token prefix, so switching chats or editing just rolls the KV cache back. */
@@ -540,17 +533,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         stopped = false
         status = "Summarizing chat…"
         viewModelScope.launch {
-            val raw = StringBuilder()
             try {
-                val prompt = llm.applyChatTemplate(history.toTypedArray(), null, false).getOrThrow().formattedText
-                llm.generateStreamFlow(prompt = prompt, config = GenerationConfig(maxTokens = 1024)).collect { r ->
-                    when (r) {
-                        is LlmStreamResult.Token -> raw.append(r.text)
-                        is LlmStreamResult.Error -> throw r.throwable
-                        is LlmStreamResult.Completed -> Unit
-                    }
-                }
-                val text = splitThinking(raw.toString(), prompt.trimEnd().endsWith("<think>")).takeUnless { it.inThinking }?.answer?.trim().orEmpty()
+                val text = llm.ask(history, null, 1024)?.trim().orEmpty()
                 if (stopped) { status = readyStatus; return@launch }
                 if (text.isEmpty()) error("the model returned no summary")
                 summary = text
@@ -596,10 +580,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         val chat = Chat(id, title, System.currentTimeMillis(), messages.toList(), summary, summaryAt, tokens, agent.id)
         chats.removeAll { it.id == id }
         chats.add(0, chat)
-        viewModelScope.launch(Dispatchers.IO) { store.save(chat) }
+        viewModelScope.launch(diskIo) { store.save(chat) }
     }
 
-    private fun kTokens(n: Int) = if (n < 1000) "$n" else "%.1fk".format(n / 1000.0).replace(".0k", "k")
+    private fun kTokens(n: Int) = if (n < 1000) "$n" else "%.1fk".format(Locale.US, n / 1000.0).replace(".0k", "k")
 
     override fun onCleared() {
         llm?.close()

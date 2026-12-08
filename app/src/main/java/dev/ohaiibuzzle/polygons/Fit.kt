@@ -69,7 +69,7 @@ fun recommend(estimates: List<Estimate>): Estimate? {
     return quantPreference.firstNotNullOfOrNull { q -> ok.firstOrNull { it.quant == q } } ?: ok.minByOrNull { it.bytes }
 }
 
-fun formatGb(bytes: Long) = if (bytes < 1e9) "${bytes / 1_000_000} MB" else "%.1f GB".format(bytes / 1e9)
+fun formatGb(bytes: Long) = if (bytes < 1e9) "${bytes / 1_000_000} MB" else "%.1f GB".format(java.util.Locale.US, bytes / 1e9)
 
 data class CatalogModel(val repo: String, val name: String, val blurb: String)
 

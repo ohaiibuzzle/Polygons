@@ -58,18 +58,21 @@ fun cleanTitle(raw: String): String? = raw.trim().lineSequence().firstOrNull { i
     ?.trim('"', '\'', '*', '#', ' ', '“', '”')?.removeSuffix(".")?.take(48)?.trim()
     ?.takeIf { it.isNotEmpty() }
 
+private fun <T> readAll(dir: File, parse: (JSONObject) -> T): List<T> = dir.listFiles { f -> f.extension == "json" }.orEmpty()
+    .mapNotNull { runCatching { parse(JSONObject(it.readText())) }.getOrNull() }
+
+private fun write(dir: File, id: String, o: JSONObject) {
+    val tmp = File(dir, "$id.tmp")
+    tmp.writeText(o.toString())
+    tmp.renameTo(File(dir, "$id.json"))
+}
+
 class ChatStore(root: File) {
     private val dir = File(root, "chats").apply { mkdirs() }
 
-    fun list(): List<Chat> = dir.listFiles { f -> f.extension == "json" }.orEmpty()
-        .mapNotNull { runCatching { chatFromJson(JSONObject(it.readText())) }.getOrNull() }
-        .sortedByDescending { it.updated }
+    fun list(): List<Chat> = readAll(dir, ::chatFromJson).sortedByDescending { it.updated }
 
-    fun save(c: Chat) {
-        val tmp = File(dir, "${c.id}.tmp")
-        tmp.writeText(c.toJson().toString())
-        tmp.renameTo(File(dir, "${c.id}.json"))
-    }
+    fun save(c: Chat) = write(dir, c.id, c.toJson())
 
     fun delete(id: String) = File(dir, "$id.json").delete()
 }
@@ -102,15 +105,9 @@ class AgentStore(root: File, prefs: SharedPreferences) {
     }
 
     /** Default first, then the rest by name. */
-    fun list(): List<Agent> = dir.listFiles { f -> f.extension == "json" }.orEmpty()
-        .mapNotNull { runCatching { agentFromJson(JSONObject(it.readText())) }.getOrNull() }
-        .sortedWith(compareBy({ it.id != DEFAULT_AGENT }, { it.name.lowercase() }))
+    fun list(): List<Agent> = readAll(dir, ::agentFromJson).sortedWith(compareBy({ it.id != DEFAULT_AGENT }, { it.name.lowercase() }))
 
-    fun save(a: Agent) {
-        val tmp = File(dir, "${a.id}.tmp")
-        tmp.writeText(a.toJson().toString())
-        tmp.renameTo(File(dir, "${a.id}.json"))
-    }
+    fun save(a: Agent) = write(dir, a.id, a.toJson())
 
     fun delete(id: String) = id != DEFAULT_AGENT && File(dir, "$id.json").delete()
 }

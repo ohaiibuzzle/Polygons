@@ -42,7 +42,7 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text("Settings") },
-                navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
+                navigationIcon = { BackButton(onBack) },
                 scrollBehavior = scroll,
             )
         },
@@ -53,24 +53,31 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
             verticalArrangement = Arrangement.spacedBy(2.dp),
         ) {
             item {
-                Text(
-                    "Chats", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.padding(start = 16.dp, top = 8.dp, bottom = 10.dp),
-                )
+                SectionTitle("Chats", Modifier.padding(start = 16.dp, top = 8.dp, bottom = 10.dp))
             }
             rows.forEachIndexed { i, (title, hint, state) ->
                 item {
                     val (on, set) = state
                     Surface(onClick = { set(!on) }, shape = groupShape(i, rows.size), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.fillMaxWidth()) {
-                        ListItem(
-                            headlineContent = { Text(title) },
-                            supportingContent = { Text(hint) },
-                            trailingContent = { Switch(on, set) },
-                            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                        )
+                        SwitchItem(title, hint, on, set)
                     }
                 }
             }
         }
     }
 }
+
+@Composable
+internal fun BackButton(onBack: () -> Unit) = IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+
+@Composable
+internal fun SectionTitle(text: String, modifier: Modifier) =
+    Text(text, modifier, style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+
+@Composable
+internal fun SwitchItem(title: String, hint: String, checked: Boolean, onChange: (Boolean) -> Unit) = ListItem(
+    headlineContent = { Text(title) },
+    supportingContent = { Text(hint) },
+    trailingContent = { Switch(checked, onChange) },
+    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+)

@@ -2,6 +2,8 @@ package dev.ohaiibuzzle.polygons
 
 import java.io.File
 import java.net.HttpURLConnection
+import java.net.Inet6Address
+import java.net.InetAddress
 import java.net.URL
 import java.net.URLDecoder
 import java.net.URLEncoder
@@ -106,16 +108,32 @@ class Tools(var memory: Memory) {
     }.getOrElse { "Error: ${it.message}" }.let { if (it.length > MAX_RESULT) it.take(MAX_RESULT) + "\n…(cut off)" else it }
 }
 
-private fun httpGet(url: String): String {
+private const val MAX_PAGE = 1 shl 20
+
+// shortcut: checks the address before connecting, so DNS rebinding can still reach the LAN; pin the resolved IP if that matters.
+private fun httpGet(url: String, hops: Int = 5): String {
     require(url.startsWith("https://") || url.startsWith("http://")) { "only http(s) links" }
-    val c = URL(url).openConnection() as HttpURLConnection
+    val u = URL(url)
+    val ip = InetAddress.getByName(u.host)
+    require(!ip.isLoopbackAddress && !ip.isSiteLocalAddress && !ip.isLinkLocalAddress && !ip.isAnyLocalAddress &&
+        !(ip is Inet6Address && (ip.address[0].toInt() and 0xfe) == 0xfc)) { "private network addresses are blocked" }
+    val c = u.openConnection() as HttpURLConnection
     return try {
         c.connectTimeout = 15_000
         c.readTimeout = 20_000
+        c.instanceFollowRedirects = false
         // DuckDuckGo's HTML endpoint rejects clients without a browser-like agent.
         c.setRequestProperty("User-Agent", "Mozilla/5.0 (Linux; Android 16) AppleWebKit/537.36 Mobile")
+        val location = c.getHeaderField("Location")
+        if (c.responseCode in 300..399 && location != null && hops > 0) return httpGet(URL(u, location).toString(), hops - 1)
         if (c.responseCode !in 200..299) error("HTTP ${c.responseCode}")
-        c.inputStream.bufferedReader().use { it.readText() }
+        val deadline = System.currentTimeMillis() + 30_000
+        val buf = CharArray(MAX_PAGE)
+        var n = 0
+        c.inputStream.bufferedReader().use { r ->
+            while (n < buf.size && System.currentTimeMillis() < deadline) n += r.read(buf, n, buf.size - n).takeIf { it >= 0 } ?: break
+        }
+        String(buf, 0, n)
     } finally {
         c.disconnect()
     }

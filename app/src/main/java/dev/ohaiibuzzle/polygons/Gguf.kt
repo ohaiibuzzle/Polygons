@@ -51,11 +51,9 @@ fun extractQuant(name: String): String? {
     return listOf("Q4_0", "Q4_K_M", "Q8_0").firstOrNull { it in composite } ?: composite.first()
 }
 
-private fun isMmproj(lname: String) = "mmproj" in lname
-
 fun isWeightGguf(name: String): Boolean {
     val l = name.lowercase()
-    return l.endsWith(".gguf") && !isMmproj(l) && "mtp" !in l
+    return l.endsWith(".gguf") && "mmproj" !in l && "mtp" !in l
 }
 
 /** What we need from a GGUF header to size the KV cache. */

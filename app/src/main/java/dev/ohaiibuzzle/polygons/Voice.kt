@@ -96,6 +96,7 @@ class Voice(private val ctx: Context, private val onText: (String) -> Unit) : Re
         if (pick < candidates.lastIndex && code in setOf(SpeechRecognizer.ERROR_CLIENT, SpeechRecognizer.ERROR_LANGUAGE_NOT_SUPPORTED, SpeechRecognizer.ERROR_LANGUAGE_UNAVAILABLE)) {
             return restart(next = true)
         }
+        retried = false
         error = when (code) {
             SpeechRecognizer.ERROR_NO_MATCH, SpeechRecognizer.ERROR_SPEECH_TIMEOUT -> "Didn't catch that"
             SpeechRecognizer.ERROR_INSUFFICIENT_PERMISSIONS -> "${serviceName()} needs microphone access in system settings"
