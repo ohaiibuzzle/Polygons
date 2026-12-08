@@ -1,3 +1,10 @@
+# Publishes a signed APK as a GitHub Release when a tag is pushed:
+#   git tag v0.2 && git push origin v0.2
+# The tag sets the version: v1.2.3 is versionName "1.2.3", versionCode 10203, so tags must be
+# vMAJOR.MINOR[.PATCH] with minor and patch under 100 (app/build.gradle.kts enforces it).
+# Signing needs four repository secrets: RELEASE_KEYSTORE (the .jks, base64-encoded),
+# RELEASE_STORE_PASSWORD, RELEASE_KEY_ALIAS and RELEASE_KEY_PASSWORD.
+
 name: Release
 
 on:
