@@ -3,6 +3,11 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose")
 }
 
+// Tagged releases take their version from the tag: v1.2.3 is name "1.2.3", code 10203.
+val releaseTag = System.getenv("RELEASE_TAG")?.let {
+    Regex("""v(\d+)\.(\d{1,2})(?:\.(\d{1,2}))?""").matchEntire(it) ?: error("Release tag $it must be vMAJOR.MINOR[.PATCH], minor and patch under 100")
+}
+
 android {
     namespace = "dev.ohaiibuzzle.polygons"
     compileSdk { version = release(37) { minorApiLevel = 1 } }
@@ -10,8 +15,8 @@ android {
         applicationId = "dev.ohaiibuzzle.polygons"
         minSdk = 31
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.1"
+        versionCode = releaseTag?.groupValues?.let { (_, major, minor, patch) -> major.toInt() * 10000 + minor.toInt() * 100 + (patch.toIntOrNull() ?: 0) } ?: 1
+        versionName = releaseTag?.value?.removePrefix("v") ?: "0.1"
         ndk { abiFilters += "arm64-v8a" }
     }
     buildFeatures { compose = true }

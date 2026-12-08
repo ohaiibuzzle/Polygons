@@ -57,6 +57,8 @@ Push a tag starting with `v`. The release workflow runs the tests, builds the re
 git tag v0.2 && git push origin v0.2
 ```
 
+The version comes from the tag: `v1.2.3` becomes version name `1.2.3` and version code `10203`, so tags must look like `vMAJOR.MINOR[.PATCH]` with minor and patch under 100. Builds without a tag are version `0.1` (code 1).
+
 ## License
 
 [GPL-3.0-or-later](LICENSE), with an [additional permission](LICENSE-EXCEPTION) to link with and ship the Qualcomm GenieX SDK and its runtime libraries, whose own licenses aren't all GPL-compatible.

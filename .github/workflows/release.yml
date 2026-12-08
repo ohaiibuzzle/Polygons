@@ -25,6 +25,7 @@ jobs:
           echo "$RELEASE_KEYSTORE" | base64 -d > "$RUNNER_TEMP/release.jks"
       - run: ./gradlew testDebugUnitTest assembleRelease
         env:
+          RELEASE_TAG: ${{ github.ref_name }}
           RELEASE_KEYSTORE_FILE: ${{ runner.temp }}/release.jks
           RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
