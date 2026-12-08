@@ -1,0 +1,26 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 25
+      - uses: gradle/actions/setup-gradle@v6
+      - run: ./gradlew testDebugUnitTest assembleRelease
+      - run: mv app/build/outputs/apk/release/app-release.apk "Polygons-${GITHUB_REF_NAME}.apk"
+      # Third-party action: pinned to the v3.0.5 commit.
+      - uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60
+        with:
+          files: Polygons-*.apk
+          generate_release_notes: true
