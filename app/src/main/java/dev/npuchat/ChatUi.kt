@@ -131,6 +131,11 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
     fun closeDrawer() = scope.launch { drawer.close() }
 
     BackHandler(showModels) { if (vm.detail != null) vm.closeDetail() else showModels = false }
+    BackHandler(showMemory) { showMemory = false }
+    if (showMemory) {
+        MemoryScreen(vm) { showMemory = false }
+        return
+    }
     if (showModels) {
         val d = vm.detail
         if (d != null) ModelDetailScreen(vm, d, vm::closeDetail) else ModelsScreen(vm) { showModels = false }
@@ -184,13 +189,12 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
                 when {
                     !vm.ready -> LoadingPane(vm) { showModels = true; vm.refreshDevice() }
                     vm.messages.isEmpty() -> EmptyState(displayName(vm.activeRepo), vm::send)
-                    else -> MessageList(vm, onEdit = { i -> vm.startEdit(i)?.let { input = it } })
+                    else -> MessageList(vm, onEdit = { i -> vm.startEdit(i)?.let { input = it } }, onMemory = { showMemory = true; vm.refreshMemory(keepIndex = true) })
                 }
             }
         }
     }
     if (showSettings) SettingsSheet(vm) { showSettings = false }
-    if (showMemory) MemorySheet(vm) { showMemory = false }
 }
 
 @Composable
@@ -234,7 +238,7 @@ private fun ChatDrawer(vm: ChatViewModel, onNew: () -> Unit, onPick: (String) ->
             modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).padding(top = 12.dp),
         )
         NavigationDrawerItem(
-            label = { Text("Memory & files") },
+            label = { Text("Memory") },
             icon = { Icon(Icons.Filled.Star, null) },
             selected = false,
             onClick = onMemory,
@@ -322,7 +326,7 @@ private fun EmptyState(model: String, onPick: (String) -> Unit) {
 }
 
 @Composable
-private fun MessageList(vm: ChatViewModel, onEdit: (Int) -> Unit) {
+private fun MessageList(vm: ChatViewModel, onEdit: (Int) -> Unit, onMemory: () -> Unit) {
     val list = rememberLazyListState()
     val last = vm.messages.lastIndex
     LaunchedEffect(vm.messages.size) { list.animateScrollToItem(0) }
@@ -344,7 +348,7 @@ private fun MessageList(vm: ChatViewModel, onEdit: (Int) -> Unit) {
                 } else if (m.role == "tool") {
                     ToolResult(m.content)
                 } else {
-                    AssistantMessage(m, streaming = vm.generating && i == last, canRegenerate = !vm.generating && i == last && i >= vm.summaryAt, onRegenerate = vm::regenerate)
+                    AssistantMessage(m, streaming = vm.generating && i == last, canRegenerate = !vm.generating && i == last && i >= vm.summaryAt, onRegenerate = vm::regenerate, onMemory = onMemory)
                 }
                 if (vm.summary.isNotEmpty() && i == vm.summaryAt - 1) SummaryDivider(vm.summary)
             }
@@ -411,7 +415,7 @@ private fun UserBubble(m: Msg, editing: Boolean, canEdit: Boolean, onEdit: () ->
 }
 
 @Composable
-private fun AssistantMessage(m: Msg, streaming: Boolean, canRegenerate: Boolean, onRegenerate: () -> Unit) {
+private fun AssistantMessage(m: Msg, streaming: Boolean, canRegenerate: Boolean, onRegenerate: () -> Unit, onMemory: () -> Unit) {
     val ctx = LocalContext.current
     val text = visibleText(m.content)
     val calls = parseToolCalls(m.content)
@@ -429,7 +433,7 @@ private fun AssistantMessage(m: Msg, streaming: Boolean, canRegenerate: Boolean,
         }
         calls.forEach { c ->
             AssistChip(
-                onClick = {},
+                onClick = { if (c.name in setOf("remember", "forget", "search_memory")) onMemory() },
                 label = { Text(c.label(), maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_sparkle), null, Modifier.size(16.dp)) },
                 shape = RoundedCornerShape(16.dp),
@@ -464,39 +468,6 @@ private fun ToolResult(content: String) {
                 Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (open) "Hide result" else "Show result", Modifier.size(18.dp))
             }
             if (open) Text(content, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
-
-@Composable
-private fun MemorySheet(vm: ChatViewModel, onDismiss: () -> Unit) {
-    val clear = ListItemDefaults.colors(containerColor = Color.Transparent)
-    ModalBottomSheet(onDismissRequest = onDismiss) {
-        LazyColumn(Modifier.padding(horizontal = 12.dp), contentPadding = PaddingValues(bottom = 32.dp)) {
-            item { Text("Memory", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(12.dp)) }
-            if (vm.notes.isEmpty()) item {
-                Text("Nothing saved yet. The model saves facts here when tools are on.", Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            items(vm.notes, key = { "n" + it.id }) { n ->
-                ListItem(
-                    headlineContent = { Text(n.text) },
-                    trailingContent = { IconButton(onClick = { vm.deleteNote(n.id) }) { Icon(Icons.Filled.Delete, "Delete note") } },
-                    colors = clear,
-                    modifier = Modifier.animateItem(),
-                )
-            }
-            item { Text("Workspace files", style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(start = 12.dp, top = 20.dp, bottom = 4.dp)) }
-            if (vm.files.isEmpty()) item {
-                Text("No files yet.", Modifier.padding(horizontal = 12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            items(vm.files, key = { "f$it" }) { f ->
-                ListItem(
-                    headlineContent = { Text(f) },
-                    trailingContent = { IconButton(onClick = { vm.deleteFile(f) }) { Icon(Icons.Filled.Delete, "Delete file") } },
-                    colors = clear,
-                    modifier = Modifier.animateItem(),
-                )
-            }
         }
     }
 }
@@ -623,7 +594,7 @@ private fun SettingsSheet(vm: ChatViewModel, onDismiss: () -> Unit) {
             )
             ListItem(
                 headlineContent = { Text("Tools & memory") },
-                supportingContent = { Text("Let the model remember facts, use a file workspace and search the web. Uses a few hundred tokens of context.") },
+                supportingContent = { Text("Let the model remember facts about you and search the web. Uses a few hundred tokens of context.") },
                 trailingContent = { Switch(s.tools, { onChange(s.copy(tools = it)) }) },
                 colors = clear,
             )

@@ -10,7 +10,7 @@ class ToolsTest {
         val out = "Let me check.\n<tool_call>\n<function=search_memory>\n<parameter=query>\ndog name\n</parameter>\n</function>\n</tool_call>"
         assertEquals(listOf(ToolCall("search_memory", mapOf("query" to "dog name"))), parseToolCalls(out))
         assertEquals("Let me check.", visibleText(out))
-        assertEquals(listOf(ToolCall("list_files", emptyMap())), parseToolCalls("<tool_call>\n<function=list_files>\n"))
+        assertEquals(listOf(ToolCall("search_memory", emptyMap())), parseToolCalls("<tool_call>\n<function=search_memory>\n"))
         assertEquals("Hi", visibleText("Hi <tool_call>\n<function=rem"))
     }
 
@@ -19,17 +19,14 @@ class ToolsTest {
         val dog = m.add("User's dog is called Rex")
         Thread.sleep(2)
         m.add("User prefers metric units")
-        assertEquals(listOf(dog), m.search("what is my dog called"))
+        assertEquals(listOf(dog.id), m.search("what is my dog called").map { it.id })
         assert(m.index().lines().first().contains("metric"))
-        assert(m.index(budget = 40).contains("1 older"))
+        val many = List(60) { Note("n$it", "A fairly long note number $it about something") }
+        assert(Memory.indexLines(many).size < 60 && m.index(many).endsWith("use search_memory"))
         assert(m.delete(dog.id) && !m.delete("../x"))
-    }
-
-    @Test fun workspaceStaysInside() {
-        val w = Workspace(Files.createTempDirectory("ws").toFile())
-        w.resolve("notes/a.md")
-        assertThrows(IllegalArgumentException::class.java) { w.resolve("../escape") }
-        assertThrows(IllegalArgumentException::class.java) { w.resolve("notes/../../escape") }
+        val back = m.save(dog)
+        assertEquals(dog.updated, back.updated)
+        assertThrows(IllegalArgumentException::class.java) { m.save(Note("../x", "y")) }
     }
 
     @Test fun parsesDuckDuckGo() {

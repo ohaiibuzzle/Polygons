@@ -40,7 +40,7 @@ private const val DEFAULT_REPO = "LiquidAI/LFM3-1.7B-GGUF"
 // GenieX tags LFM3-1.7B-QAD-Q4_0.gguf as "Q4_0"; it is the only Q4_0 file in the repo.
 private const val DEFAULT_QUANT = "Q4_0"
 private const val MAX_TOOL_ROUNDS = 6
-private const val TOOLS_PROMPT = "You can use tools: long-term memory (search_memory, remember, forget), a workspace folder of text files, and web search. Remember lasting facts about the user without being asked. Search memory when the user refers to something you may have saved."
+private const val TOOLS_PROMPT = "You can use tools: long-term memory (search_memory, remember, forget) and web search. Remember lasting facts about the user without being asked. Search memory when the user refers to something you may have saved."
 private const val SUMMARY_PROMPT = "Summarize our conversation so far for your own memory. Keep names, facts, numbers, decisions, code and open questions. Write only the summary, as short as it can be without losing them."
 
 data class LocalModel(val repo: String, val quant: String, val bytes: Long)
@@ -53,7 +53,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     /** Taken once per chat so a mid-chat remember() doesn't change the prompt prefix and force a full re-prefill. */
     private var memoryIndex = ""
     val notes = mutableStateListOf<Note>()
-    val files = mutableStateListOf<String>()
     private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
 
     val chats = mutableStateListOf<Chat>()
@@ -376,7 +375,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     if (calls.isEmpty() || stopped) break
                     for (c in calls) messages += Msg("tool", withContext(Dispatchers.IO) { tools.run(c) })
                     persist()
-                    if (calls.any { it.name in setOf("remember", "forget", "write_file") }) refreshMemory(keepIndex = true)
+                    if (calls.any { it.name in setOf("remember", "forget") }) refreshMemory(keepIndex = true)
                 }
             } catch (t: Throwable) {
                 Log.e(TAG, "generate failed", t)
@@ -486,19 +485,23 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun refreshMemory(keepIndex: Boolean = false) {
         viewModelScope.launch {
-            val (n, f, idx) = withContext(Dispatchers.IO) { Triple(tools.memory.list(), tools.workspace.list(), tools.memory.index()) }
+            val n = withContext(Dispatchers.IO) { tools.memory.list() }
             notes.clear(); notes += n
-            files.clear(); files += f
-            if (!keepIndex) memoryIndex = idx
+            if (!keepIndex) memoryIndex = tools.memory.index(n)
+        }
+    }
+
+    /** Adds a note when [id] is null, otherwise edits or restores it. */
+    fun saveNote(text: String, id: String? = null, updated: Long = 0) {
+        if (text.isBlank()) return
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { if (id == null) tools.memory.add(text) else tools.memory.save(Note(id, text, updated)) }
+            refreshMemory(keepIndex = true)
         }
     }
 
     fun deleteNote(id: String) {
         viewModelScope.launch { withContext(Dispatchers.IO) { tools.memory.delete(id) }; refreshMemory(keepIndex = true) }
-    }
-
-    fun deleteFile(path: String) {
-        viewModelScope.launch { withContext(Dispatchers.IO) { runCatching { tools.workspace.resolve(path).delete() } }; refreshMemory(keepIndex = true) }
     }
 
     private fun persist() {

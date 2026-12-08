@@ -24,9 +24,6 @@ fun ToolCall.label(): String = when (name) {
     "search_memory" -> "Searched memory for “${args["query"]}”"
     "remember" -> "Remembered: ${args["text"]}"
     "forget" -> "Forgot note ${args["id"]}"
-    "list_files" -> "Listed files"
-    "read_file" -> "Read ${args["path"]}"
-    "write_file" -> "Wrote ${args["path"]}"
     "web_search" -> "Searched the web for “${args["query"]}”"
     "fetch_page" -> "Read ${args["url"]}"
     else -> "Called $name"
@@ -36,9 +33,6 @@ val TOOLS_JSON = """[
 {"type":"function","function":{"name":"search_memory","description":"Search your long-term notes about the user and past conversations. Use it before saying you don't know something about the user.","parameters":{"type":"object","properties":{"query":{"type":"string","description":"keywords"}},"required":["query"]}}},
 {"type":"function","function":{"name":"remember","description":"Save one short fact worth keeping across chats, such as the user's name, preferences or plans.","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}}},
 {"type":"function","function":{"name":"forget","description":"Delete a saved note by its id.","parameters":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}}},
-{"type":"function","function":{"name":"list_files","description":"List files in your workspace folder.","parameters":{"type":"object","properties":{}}}},
-{"type":"function","function":{"name":"read_file","description":"Read a text file from your workspace.","parameters":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]}}},
-{"type":"function","function":{"name":"write_file","description":"Create or overwrite a text file in your workspace.","parameters":{"type":"object","properties":{"path":{"type":"string"},"content":{"type":"string"}},"required":["path","content"]}}},
 {"type":"function","function":{"name":"web_search","description":"Search the web. Returns titles, links and snippets.","parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}},
 {"type":"function","function":{"name":"fetch_page","description":"Read a web page as plain text.","parameters":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}}}
 ]"""
@@ -46,7 +40,7 @@ val TOOLS_JSON = """[
 // Tool results land in a small context window, so every one is capped.
 private const val MAX_RESULT = 3000
 
-data class Note(val id: String, val text: String)
+data class Note(val id: String, val text: String, val updated: Long = 0)
 
 /** Notes are one markdown file each; ids are the file names. */
 class Memory(root: File) {
@@ -54,15 +48,20 @@ class Memory(root: File) {
 
     fun list(): List<Note> = dir.listFiles { f -> f.extension == "md" }.orEmpty()
         .sortedByDescending { it.lastModified() }
-        .map { Note(it.nameWithoutExtension, it.readText()) }
+        .map { Note(it.nameWithoutExtension, it.readText().trim(), it.lastModified()) }
 
-    fun add(text: String): Note {
-        val id = System.currentTimeMillis().toString(36)
-        File(dir, "$id.md").writeText(text.trim())
-        return Note(id, text.trim())
+    fun add(text: String): Note = save(Note(System.currentTimeMillis().toString(36), text))
+
+    /** Writes [n]; a non-zero [Note.updated] is kept, so an undone delete returns to its old place. */
+    fun save(n: Note): Note {
+        require(n.id.matches(idRe)) { "bad note id" }
+        val f = File(dir, "${n.id}.md")
+        f.writeText(n.text.trim())
+        if (n.updated > 0) f.setLastModified(n.updated)
+        return n.copy(text = n.text.trim(), updated = f.lastModified())
     }
 
-    fun delete(id: String) = id.matches(Regex("[a-z0-9]+")) && File(dir, "$id.md").delete()
+    fun delete(id: String) = id.matches(idRe) && File(dir, "$id.md").delete()
 
     // shortcut: keyword overlap, no stemming or ranking beyond hit count; move to SQLite FTS4 if notes reach the thousands.
     fun search(query: String, limit: Int = 5): List<Note> {
@@ -73,37 +72,26 @@ class Memory(root: File) {
     }
 
     /** First lines of the newest notes, for the system prompt. */
-    fun index(budget: Int = 1200): String {
-        val notes = list()
-        val out = StringBuilder()
-        var shown = 0
-        for (n in notes) {
-            val line = "- [${n.id}] ${n.text.lineSequence().first().take(100)}\n"
-            if (out.length + line.length > budget) break
-            out.append(line)
-            shown++
+    fun index(notes: List<Note> = list()): String {
+        val lines = indexLines(notes)
+        return (lines + listOfNotNull("- …and ${notes.size - lines.size} older notes, use search_memory".takeIf { lines.size < notes.size })).joinToString("\n")
+    }
+
+    companion object {
+        const val INDEX_BUDGET = 1200
+        private val idRe = Regex("[a-z0-9]+")
+
+        /** The index lines that fit the budget; the first `size` notes are the ones the model sees in every chat. */
+        fun indexLines(notes: List<Note>): List<String> {
+            var used = 0
+            return notes.map { "- [${it.id}] ${it.text.lineSequence().first().take(100)}" }
+                .takeWhile { used += it.length + 1; used <= INDEX_BUDGET }
         }
-        if (shown < notes.size) out.append("- …and ${notes.size - shown} older notes, use search_memory\n")
-        return out.toString().trimEnd()
     }
-}
-
-/** A folder the model may read and write. Paths are confined to it. */
-class Workspace(root: File) {
-    val dir: File = File(root, "workspace").apply { mkdirs() }.canonicalFile
-
-    fun resolve(path: String): File {
-        val f = File(dir, path.trim().removePrefix("/")).canonicalFile
-        require(f.path.startsWith(dir.path + File.separator)) { "path must stay inside the workspace" }
-        return f
-    }
-
-    fun list(): List<String> = dir.walk().filter { it.isFile }.map { it.relativeTo(dir).path }.sorted().toList()
 }
 
 class Tools(root: File) {
     val memory = Memory(root)
-    val workspace = Workspace(root)
 
     /** Runs a tool and returns what the model should read. Failures become text so the model can recover. */
     fun run(c: ToolCall): String = runCatching {
@@ -112,9 +100,6 @@ class Tools(root: File) {
             "search_memory" -> memory.search(arg("query")).joinToString("\n\n") { "[${it.id}] ${it.text}" }.ifEmpty { "No matching notes." }
             "remember" -> "Saved as [${memory.add(arg("text")).id}]."
             "forget" -> if (memory.delete(arg("id"))) "Deleted." else "No note with that id."
-            "list_files" -> workspace.list().joinToString("\n").ifEmpty { "The workspace is empty." }
-            "read_file" -> workspace.resolve(arg("path")).readText()
-            "write_file" -> workspace.resolve(arg("path")).run { parentFile?.mkdirs(); writeText(c.args["content"].orEmpty()); "Wrote ${length()} bytes." }
             "web_search" -> webSearch(arg("query"))
             "fetch_page" -> htmlToText(httpGet(arg("url")))
             else -> "Unknown tool ${c.name}."
