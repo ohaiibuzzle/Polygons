@@ -44,6 +44,14 @@ fun chatFromJson(o: JSONObject): Chat {
 }
 
 // shortcut: whole chats are read to build the drawer list, fine for hundreds of chats; add an index file if it gets slow.
+/** A short piece of the first user or assistant message mentioning [q], or null when none does. */
+fun matchSnippet(c: Chat, q: String): String? {
+    val text = c.messages.asSequence().filter { it.role != "tool" }.map { visibleText(it.content) }.firstOrNull { it.contains(q, ignoreCase = true) } ?: return null
+    val i = text.indexOf(q, ignoreCase = true)
+    val start = (i - 30).coerceAtLeast(0)
+    return (if (start > 0) "…" else "") + text.substring(start, (i + q.length + 60).coerceAtMost(text.length)).replace('\n', ' ')
+}
+
 class ChatStore(root: File) {
     private val dir = File(root, "chats").apply { mkdirs() }
 

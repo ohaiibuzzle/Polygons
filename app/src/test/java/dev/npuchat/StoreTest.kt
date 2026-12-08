@@ -20,6 +20,15 @@ class StoreTest {
         assertEquals("work", chatFromJson(c.copy(agent = "work").toJson()).agent)
     }
 
+    @Test fun snippetsSearchHits() {
+        val long = "x".repeat(100) + " the Hexagon NPU runs it " + "y".repeat(100)
+        val c = Chat("id", "t", 0, listOf(Msg("tool", "npu in a tool result"), Msg("user", "hi\nthere"), Msg("assistant", long)))
+        val s = matchSnippet(c, "npu")!!
+        assert(s.startsWith("…") && "Hexagon NPU" in s && s.length < 120) { s }
+        assertEquals("hi there", matchSnippet(c, "THERE"))
+        assertEquals(null, matchSnippet(c, "tool result"))
+    }
+
     @Test fun agentRoundTrips() {
         val a = Agent("work", "Work", Settings("Be terse", thinking = false, temperature = 0.3f, tools = false))
         assertEquals(a, agentFromJson(a.toJson()))

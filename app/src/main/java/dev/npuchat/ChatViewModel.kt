@@ -117,12 +117,10 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private var llm: LlmWrapper? = null
     private var downloadJob: Job? = null
     private var sdkReady = false
-    private var modelName = ""
     private var onNpu = true
     private var stopped = false
     private val readyStatus
         get() = listOf(
-            modelName,
             if (tokens > 0) "${kTokens(tokens)} / ${nCtx / 1024}k tokens" else "${nCtx / 1024}k context",
             if (onNpu) "Hexagon NPU" else "CPU fallback",
         ).joinToString(" · ")
@@ -204,7 +202,6 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             ctxOptions = options
             ctxChoice = choice
             nCtx = ctx
-            modelName = name
             onNpu = npuSupported(quant)
             prefs.edit().putString("model_repo", repo).putString("model_quant", quant).apply()
             status = readyStatus
@@ -299,11 +296,22 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
+    /** Text from another app, sent along with the next message. */
+    var attachment by mutableStateOf<String?>(null)
+
+    fun attach(text: String) {
+        newChat()
+        // Half the context at ~4 chars a token, so the reply still has room.
+        val max = (if (nCtx > 0) nCtx else 4096) * 2
+        attachment = text.trim().let { if (it.length > max) it.take(max) + "\n…(cut off)" else it }
+    }
+
     fun send(text: String) {
         if (!ready || generating || text.isBlank()) return
         editing?.let { i -> messages.removeRange(i, messages.size) }
         editing = null
-        messages += Msg("user", text.trim())
+        messages += Msg("user", listOfNotNull(text.trim(), attachment).joinToString("\n\n"))
+        attachment = null
         generate()
     }
 

@@ -42,6 +42,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -56,6 +57,7 @@ import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Warning
@@ -96,7 +98,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextField
 import androidx.compose.material3.TextFieldDefaults
-import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.CenterAlignedTopAppBar
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -123,6 +125,12 @@ import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.rememberMarkdownState
 import kotlinx.coroutines.launch
 
+private val quickActions = listOf(
+    "Summarize" to "Summarize this.",
+    "Explain" to "Explain this simply.",
+    "Translate" to "Translate this into English.",
+    "Proofread" to "Proofread this. Reply with the corrected text only.",
+)
 private val suggestions = listOf("Explain how an NPU works", "Write a haiku about the sea", "Plan a cosy weekend", "Give me a quick pasta recipe")
 
 @Composable
@@ -168,24 +176,28 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
     ) {
         Scaffold(
             topBar = {
-                TopAppBar(
-                    title = { Text(vm.chats.firstOrNull { it.id == vm.chatId }?.title ?: "NPU Chat", maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                    subtitle = {
-                        Row(
-                            Modifier.clip(RoundedCornerShape(8.dp)).clickable { showModels = true; vm.refreshDevice() },
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            Text(vm.status, Modifier.weight(1f, fill = false), maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            Icon(Icons.Filled.ArrowDropDown, "Choose model", Modifier.size(18.dp))
+                CenterAlignedTopAppBar(
+                    title = {
+                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(
+                                vm.chats.firstOrNull { it.id == vm.chatId }?.title ?: "NPU Chat",
+                                style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
+                            AgentModelPill(vm, onManage = { showAgents = true }, onModels = { showModels = true; vm.refreshDevice() })
+                            Text(
+                                vm.status,
+                                style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            )
                         }
                     },
                     navigationIcon = { IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Filled.Menu, "Chats") } },
                     actions = {
-                        AgentPicker(vm) { showAgents = true }
                         IconButton(onClick = { vm.newChat(); input = "" }, enabled = !vm.generating && vm.messages.isNotEmpty()) {
                             Icon(Icons.Filled.Add, "New chat")
                         }
                     },
+                    expandedHeight = 112.dp,
                 )
             },
             bottomBar = {
@@ -200,6 +212,7 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
             Box(Modifier.padding(pad).fillMaxSize()) {
                 when {
                     !vm.ready -> LoadingPane(vm) { showModels = true; vm.refreshDevice() }
+                    vm.attachment != null -> SharedText(vm.attachment!!, vm.ready && !vm.generating, vm::send) { vm.attachment = null }
                     vm.messages.isEmpty() -> EmptyState(displayName(vm.activeRepo), vm::send)
                     else -> MessageList(vm, onEdit = { i -> vm.startEdit(i)?.let { input = it } }, onMemory = { showMemory = true; vm.refreshMemory(keepIndex = true) })
                 }
@@ -219,23 +232,40 @@ private fun ChatDrawer(vm: ChatViewModel, onNew: () -> Unit, onPick: (String) ->
             text = { Text("New chat") },
             modifier = Modifier.padding(horizontal = 16.dp),
         )
+        var query by rememberSaveable { mutableStateOf("") }
+        OutlinedTextField(
+            value = query,
+            onValueChange = { query = it },
+            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp),
+            placeholder = { Text("Search chats") },
+            leadingIcon = { Icon(Icons.Filled.Search, null) },
+            trailingIcon = if (query.isEmpty()) null else ({ IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, "Clear search") } }),
+            singleLine = true,
+            shape = CircleShape,
+        )
+        val q = query.trim()
+        // shortcut: scans every message on each keystroke, fine for hundreds of chats; index them if it lags.
+        val shown = if (q.isEmpty()) vm.chats.map { it to null } else vm.chats.mapNotNull { c ->
+            if (c.title.contains(q, ignoreCase = true)) c to null else matchSnippet(c, q)?.let { c to it }
+        }
         Text(
-            "Recent",
+            if (q.isEmpty()) "Recent" else if (shown.isEmpty()) "No chats mention “$q”" else "${shown.size} found",
             style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 28.dp, top = 24.dp, bottom = 8.dp),
+            modifier = Modifier.padding(start = 28.dp, top = 20.dp, bottom = 8.dp),
         )
         LazyColumn(Modifier.weight(1f)) {
-            items(vm.chats, key = { it.id }) { c ->
+            items(shown, key = { it.first.id }) { (c, snippet) ->
                 NavigationDrawerItem(
                     label = {
                         Column {
                             Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (vm.agents.size > 1) Text(
-                                (vm.agents.firstOrNull { it.id == c.agent } ?: vm.agents.first()).label,
+                            if (snippet != null || vm.agents.size > 1) Text(
+                                snippet ?: (vm.agents.firstOrNull { it.id == c.agent } ?: vm.agents.first()).label,
                                 style = MaterialTheme.typography.labelSmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
                         }
                     },
@@ -306,6 +336,31 @@ private fun LoadingPane(vm: ChatViewModel, onChooseModel: () -> Unit) {
         if (vm.failed || d != null) {
             Spacer(Modifier.height(24.dp))
             FilledTonalButton(onClick = onChooseModel) { Text(if (vm.failed) "Choose a model" else "Models") }
+        }
+    }
+}
+
+@Composable
+private fun SharedText(text: String, enabled: Boolean, onAction: (String) -> Unit, onDiscard: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 12.dp),
+        Arrangement.Bottom,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("From another app", Modifier.weight(1f).padding(start = 4.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+            TextButton(onClick = onDiscard) { Text("Discard") }
+        }
+        Surface(shape = RoundedCornerShape(24.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh, modifier = Modifier.fillMaxWidth()) {
+            Text(text, Modifier.padding(20.dp), style = MaterialTheme.typography.bodyMedium, maxLines = 12, overflow = TextOverflow.Ellipsis)
+        }
+        Text(
+            "What should I do with it?",
+            Modifier.padding(start = 4.dp, top = 20.dp, bottom = 4.dp),
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
+        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            quickActions.forEach { (label, prompt) -> SuggestionChip(onClick = { onAction(prompt) }, label = { Text(label) }, enabled = enabled) }
         }
     }
 }
@@ -568,7 +623,7 @@ private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit
                     value = value,
                     onValueChange = onValue,
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text(if (voice.listening) "Listening…" else voice.error ?: "Ask ${if (vm.agent.id == DEFAULT_AGENT) displayName(vm.activeRepo) else vm.agent.label}") },
+                    placeholder = { Text(if (voice.listening) "Listening…" else voice.error ?: if (vm.attachment != null) "Or ask about it…" else "Ask ${if (vm.agent.id == DEFAULT_AGENT) displayName(vm.activeRepo) else vm.agent.label}") },
                     maxLines = 6,
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = Color.Transparent,
@@ -657,16 +712,26 @@ private fun AgentSheet(vm: ChatViewModel, onDismiss: () -> Unit) {
     }
 }
 
+/** Agent and model in one pill: switching agent is one tap; managing agents or changing model is in its menu. */
 @Composable
-private fun AgentPicker(vm: ChatViewModel, onManage: () -> Unit) {
+private fun AgentModelPill(vm: ChatViewModel, onManage: () -> Unit, onModels: () -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Box {
-        AssistChip(
+    Box(Modifier.padding(vertical = 4.dp)) {
+        Surface(
             onClick = { open = true },
             enabled = !vm.generating,
-            label = { Text(vm.agent.label, Modifier.widthIn(max = 120.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, "Choose agent", Modifier.size(18.dp)) },
-        )
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        ) {
+            Row(Modifier.padding(start = 16.dp, end = 10.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "${vm.agent.label} · ${displayName(vm.activeRepo)}",
+                    Modifier.widthIn(max = 220.dp),
+                    style = MaterialTheme.typography.labelLarge, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                )
+                Icon(Icons.Filled.ArrowDropDown, "Choose agent or model", Modifier.size(20.dp))
+            }
+        }
         DropdownMenu(open, { open = false }) {
             vm.agents.forEach { a ->
                 DropdownMenuItem(
@@ -676,7 +741,8 @@ private fun AgentPicker(vm: ChatViewModel, onManage: () -> Unit) {
                 )
             }
             HorizontalDivider()
-            DropdownMenuItem(text = { Text("Manage agents") }, leadingIcon = { Icon(Icons.Filled.Settings, null) }, onClick = { open = false; onManage() })
+            DropdownMenuItem(text = { Text("Manage agents") }, leadingIcon = { Icon(Icons.Filled.Person, null) }, onClick = { open = false; onManage() })
+            DropdownMenuItem(text = { Text("Change model") }, leadingIcon = { Icon(painterResource(R.drawable.ic_sparkle), null) }, onClick = { open = false; onModels() })
         }
     }
 }
