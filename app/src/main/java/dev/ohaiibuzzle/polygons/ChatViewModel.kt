@@ -96,12 +96,26 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun answerCommand(run: Boolean) { approval?.complete(run) }
 
+    var resettingSandbox by mutableStateOf(false)
+        private set
+
+    fun resetSandbox() {
+        if (generating || resettingSandbox) return
+        resettingSandbox = true
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { sandbox.reset() }
+            resettingSandbox = false
+        }
+    }
+
     private suspend fun runCommand(c: ToolCall): String {
         val cmd = c.args["command"]?.takeIf { it.isNotBlank() } ?: return "Error: missing command"
-        val d = CompletableDeferred<Boolean>().also { approval = it }
-        pendingCommand = cmd
-        val ok = try { d.await() } finally { pendingCommand = null; approval = null }
-        if (!ok) return "The user declined to run this command."
+        if (!settings.autoRun) {
+            val d = CompletableDeferred<Boolean>().also { approval = it }
+            pendingCommand = cmd
+            val ok = try { d.await() } finally { pendingCommand = null; approval = null }
+            if (!ok) return "The user declined to run this command."
+        }
         val agentId = agent.id
         return withContext(Dispatchers.IO) { runCatching { sandbox.run(agentId, cmd) }.getOrElse { "Error: ${it.message}" } }
     }

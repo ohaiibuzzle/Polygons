@@ -17,6 +17,13 @@ class Sandbox(private val ctx: Context) {
 
     fun workspace(agent: String) = File(base, "workspace/$agent")
 
+    /** Throws away the shared rootfs and everything installed in it; workspaces stay. The next command unpacks a fresh one. */
+    @Synchronized
+    fun reset() {
+        File(base, ".installed").delete()
+        rootfs.deleteRecursively()
+    }
+
     @Synchronized
     private fun install() {
         val done = File(base, ".installed")

@@ -33,7 +33,7 @@ class StoreTest {
     @Test fun agentRoundTrips() {
         val a = Agent("work", "Work", Settings("Be terse", thinking = false, temperature = 0.3f, tools = false))
         assertEquals(a, agentFromJson(a.toJson()))
-        val sh = Agent("sh", "Shell", Settings(shell = true))
+        val sh = Agent("sh", "Shell", Settings(shell = true, autoRun = true))
         assertEquals(sh, agentFromJson(sh.toJson()))
         assertEquals(Agent("d", "", Settings()), agentFromJson(Agent("d", "").toJson()))
     }

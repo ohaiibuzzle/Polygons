@@ -720,6 +720,11 @@ private fun AgentSheet(vm: ChatViewModel, onDismiss: () -> Unit) {
             SwitchItem("Thinking", "Think before replying, if the model supports it. Slower, but usually more accurate.", s.thinking) { onChange(s.copy(thinking = it)) }
             SwitchItem("Tools & memory", "Allow the model to save memories and search the web. Uses some of the context length.", s.tools) { onChange(s.copy(tools = it)) }
             if (s.tools) SwitchItem("Linux shell", "Let the model run commands in an Alpine sandbox with its own workspace. You approve each command.", s.shell) { onChange(s.copy(shell = it)) }
+            if (s.tools && s.shell) SwitchItem(
+                "Run commands without asking",
+                "Dangerous. The model, or a web page it reads, can run anything in the sandbox, use the network and send away your workspace files without you seeing it first.",
+                s.autoRun,
+            ) { onChange(s.copy(autoRun = it)) }
             SwitchItem(
                 "Custom temperature",
                 s.temperature?.let { "%.1f · higher is more creative".format(it) } ?: "Using the model's recommended sampling",
