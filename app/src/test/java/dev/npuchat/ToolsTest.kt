@@ -29,6 +29,14 @@ class ToolsTest {
         assertThrows(IllegalArgumentException::class.java) { m.save(Note("../x", "y")) }
     }
 
+    @Test fun agentMemoriesAreSeparate() {
+        val root = Files.createTempDirectory("mem").toFile()
+        Memory(root).add("default note")
+        Memory(root, "work").add("work note")
+        assertEquals(listOf("default note"), Memory(root).list().map { it.text })
+        assertEquals(listOf("work note"), Memory(root, "work").list().map { it.text })
+    }
+
     @Test fun parsesDuckDuckGo() {
         val html = """<a rel="nofollow" class="result__a" href="//duckduckgo.com/l/?uddg=https%3A%2F%2Fexample.com%2Fa&amp;rut=x">Example <b>A</b></a>
             <a class="result__snippet" href="#">Snippet &amp; more</a>"""

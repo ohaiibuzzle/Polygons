@@ -101,7 +101,7 @@ fun MemoryScreen(vm: ChatViewModel, onBack: () -> Unit) {
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text("Memory") },
-                subtitle = { Text(if (notes.isEmpty()) "Things the model knows about you" else "${notes.size} notes · $inMind always in mind") },
+                subtitle = { Text(if (notes.isEmpty()) "Things ${vm.agent.label} knows about you" else "${vm.agent.label} · ${notes.size} notes · $inMind always in mind") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 scrollBehavior = scroll,
             )
@@ -170,7 +170,7 @@ private fun LazyListScope.notes(list: List<Note>, onOpen: (Note) -> Unit, onDele
     itemsIndexed(list, key = { _, n -> n.id }) { i, n -> NoteCard(n, groupShape(i, list.size), { onOpen(n) }, { onDelete(n) }, Modifier.animateItem()) }
 
 /** Rows of one group share a rounded outline: large outer corners, small inner ones. */
-private fun groupShape(i: Int, size: Int): RoundedCornerShape {
+internal fun groupShape(i: Int, size: Int): RoundedCornerShape {
     val top = if (i == 0) 24.dp else 6.dp
     val bottom = if (i == size - 1) 24.dp else 6.dp
     return RoundedCornerShape(top, top, bottom, bottom)

@@ -17,5 +17,12 @@ class StoreTest {
         assertEquals(c, chatFromJson(c.toJson()))
         val summarized = c.copy(summary = "they said hi", summaryAt = 2, tokens = 1234)
         assertEquals(summarized, chatFromJson(summarized.toJson()))
+        assertEquals("work", chatFromJson(c.copy(agent = "work").toJson()).agent)
+    }
+
+    @Test fun agentRoundTrips() {
+        val a = Agent("work", "Work", Settings("Be terse", thinking = false, temperature = 0.3f, tools = false))
+        assertEquals(a, agentFromJson(a.toJson()))
+        assertEquals(Agent("d", "", Settings()), agentFromJson(Agent("d", "").toJson()))
     }
 }

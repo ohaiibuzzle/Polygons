@@ -42,9 +42,9 @@ private const val MAX_RESULT = 3000
 
 data class Note(val id: String, val text: String, val updated: Long = 0)
 
-/** Notes are one markdown file each; ids are the file names. */
-class Memory(root: File) {
-    private val dir = File(root, "memory").apply { mkdirs() }
+/** Notes are one markdown file each; ids are the file names. The Default agent keeps the original folder, others a subfolder of it. */
+class Memory(root: File, agent: String = DEFAULT_AGENT) {
+    val dir = File(root, if (agent == DEFAULT_AGENT) "memory" else "memory/$agent").apply { mkdirs() }
 
     fun list(): List<Note> = dir.listFiles { f -> f.extension == "md" }.orEmpty()
         .sortedByDescending { it.lastModified() }
@@ -90,8 +90,7 @@ class Memory(root: File) {
     }
 }
 
-class Tools(root: File) {
-    val memory = Memory(root)
+class Tools(var memory: Memory) {
 
     /** Runs a tool and returns what the model should read. Failures become text so the model can recover. */
     fun run(c: ToolCall): String = runCatching {

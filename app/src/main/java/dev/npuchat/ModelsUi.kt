@@ -64,12 +64,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-
-/** Expressive grouped-list shape: big outer corners, small inner ones. */
-private fun groupShape(i: Int, n: Int) = RoundedCornerShape(
-    topStart = if (i == 0) 24.dp else 6.dp, topEnd = if (i == 0) 24.dp else 6.dp,
-    bottomStart = if (i == n - 1) 24.dp else 6.dp, bottomEnd = if (i == n - 1) 24.dp else 6.dp,
-)
+import androidx.compose.material3.FilterChip
 
 private fun <T> LazyListScope.group(title: String, list: List<T>, row: @Composable (T) -> Unit) {
     if (list.isEmpty()) return
@@ -148,6 +143,33 @@ fun ModelsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                     colors = clear,
                     modifier = Modifier.clickableRow { vm.openDetail(m.repo) },
                 )
+            }
+            if (vm.ready && vm.ctxOptions.isNotEmpty()) item(key = "ctx") {
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = MaterialTheme.colorScheme.surfaceContainer,
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp),
+                ) {
+                    Column(Modifier.padding(bottom = 16.dp)) {
+                        ListItem(
+                            headlineContent = { Text("Context length · ${displayName(vm.activeRepo)}") },
+                            supportingContent = { Text("How much of the chat the model can keep in mind. Longer uses more memory; changing it reloads the model.") },
+                            colors = clear,
+                        )
+                        FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            val kv = vm.activeInfo?.kvBytesPerToken
+                            FilterChip(vm.ctxChoice == null, { vm.setContext(null) }, { Text("Auto") }, enabled = !vm.generating)
+                            vm.ctxOptions.forEach { n ->
+                                FilterChip(
+                                    vm.ctxChoice == n,
+                                    { vm.setContext(n) },
+                                    { Text("${n / 1024}k" + (kv?.let { " · ${formatGb(it * n)}" } ?: "")) },
+                                    enabled = !vm.generating,
+                                )
+                            }
+                        }
+                    }
+                }
             }
             group("Recommended", catalog) { c ->
                 val local = vm.localModels.any { it.repo == c.repo }

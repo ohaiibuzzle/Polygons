@@ -49,17 +49,23 @@ data class ModelDetail(val repo: String, val files: List<GgufFile>? = null, val 
 
 class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private val store = ChatStore(app.filesDir)
-    private val tools = Tools(app.filesDir)
+    private val root = app.filesDir
+    private val tools = Tools(Memory(root))
     /** Taken once per chat so a mid-chat remember() doesn't change the prompt prefix and force a full re-prefill. */
     private var memoryIndex = ""
     val notes = mutableStateListOf<Note>()
     private val prefs = app.getSharedPreferences("settings", Context.MODE_PRIVATE)
+    private val agentStore = AgentStore(app.filesDir, prefs)
+    /** Agent writes in order: they happen per keystroke and share one tmp file. */
+    private val agentIo = Dispatchers.IO.limitedParallelism(1)
+    val agents = mutableStateListOf<Agent>().apply { addAll(agentStore.list()) }
+    var agent by mutableStateOf(agents.firstOrNull { it.id == prefs.getString("agent", DEFAULT_AGENT) } ?: agents.first())
+        private set
+    val settings get() = agent.settings
 
     val chats = mutableStateListOf<Chat>()
     val messages = mutableStateListOf<Msg>()
     var chatId by mutableStateOf<String?>(null)
-        private set
-    var settings by mutableStateOf(prefs.settings())
         private set
     var status by mutableStateOf("Starting…")
         private set
@@ -122,6 +128,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         ).joinToString(" · ")
 
     init {
+        tools.memory = Memory(root, agent.id)
         refreshDevice()
         viewModelScope.launch {
             chats += withContext(Dispatchers.IO) { store.list() }
@@ -325,6 +332,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
 
     fun newChat() {
         if (generating) return
+        useAgent(agent)
         chatId = null
         editing = null
         messages.clear()
@@ -338,6 +346,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     fun openChat(id: String) {
         if (generating) return
         val c = chats.firstOrNull { it.id == id } ?: return
+        useAgent(agents.firstOrNull { it.id == c.agent } ?: agents.first())
         chatId = id
         editing = null
         messages.clear()
@@ -357,9 +366,47 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (id == chatId) newChat()
     }
 
-    fun updateSettings(s: Settings) {
-        settings = s
-        prefs.save(s)
+    fun updateSettings(s: Settings) = saveAgent(agent.copy(settings = s))
+
+    fun renameAgent(name: String) = saveAgent(agent.copy(name = name))
+
+    private fun saveAgent(a: Agent) {
+        agent = a
+        agents[agents.indexOfFirst { it.id == a.id }] = a
+        viewModelScope.launch(agentIo) { agentStore.save(a) }
+    }
+
+    /** Switching agent starts a fresh chat: a chat keeps the agent it began with. */
+    fun selectAgent(id: String) {
+        if (generating || id == agent.id) return
+        agent = agents.firstOrNull { it.id == id } ?: return
+        newChat()
+    }
+
+    fun addAgent() {
+        if (generating) return
+        val a = Agent(UUID.randomUUID().toString().take(8), "New agent")
+        agents += a
+        viewModelScope.launch(agentIo) { agentStore.save(a) }
+        selectAgent(a.id)
+    }
+
+    /** Deletes the agent and its notes; its chats stay and open under Default. */
+    fun deleteAgent(id: String) {
+        if (generating || id == DEFAULT_AGENT) return
+        val dir = Memory(root, id).dir
+        agents.removeAll { it.id == id }
+        viewModelScope.launch(agentIo) { agentStore.delete(id); dir.deleteRecursively() }
+        if (agent.id == id) {
+            agent = agents.first()
+            newChat()
+        }
+    }
+
+    private fun useAgent(a: Agent) {
+        agent = a
+        prefs.edit().putString("agent", a.id).apply()
+        tools.memory = Memory(root, a.id)
     }
 
     private fun generate() {
@@ -508,7 +555,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (messages.isEmpty()) return
         val id = chatId ?: UUID.randomUUID().toString().also { chatId = it }
         val title = chats.firstOrNull { it.id == id }?.title ?: messages.first().content.lineSequence().first().take(48)
-        val chat = Chat(id, title, System.currentTimeMillis(), messages.toList(), summary, summaryAt, tokens)
+        val chat = Chat(id, title, System.currentTimeMillis(), messages.toList(), summary, summaryAt, tokens, agent.id)
         chats.removeAll { it.id == id }
         chats.add(0, chat)
         viewModelScope.launch(Dispatchers.IO) { store.save(chat) }

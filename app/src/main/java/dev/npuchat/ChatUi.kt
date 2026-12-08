@@ -47,12 +47,14 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowDropDown
+import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Person
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
@@ -68,7 +70,6 @@ import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -132,10 +133,16 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
     var input by rememberSaveable { mutableStateOf("") }
     var showModels by rememberSaveable { mutableStateOf(false) }
     var showMemory by rememberSaveable { mutableStateOf(false) }
+    var showAgents by rememberSaveable { mutableStateOf(false) }
     fun closeDrawer() = scope.launch { drawer.close() }
 
     BackHandler(showModels) { if (vm.detail != null) vm.closeDetail() else showModels = false }
     BackHandler(showMemory) { showMemory = false }
+    BackHandler(showAgents) { showAgents = false }
+    if (showAgents) {
+        AgentsScreen(vm, onBack = { showAgents = false }, onEdit = { showAgents = false; showSettings = true })
+        return
+    }
     if (showMemory) {
         MemoryScreen(vm) { showMemory = false }
         return
@@ -153,8 +160,8 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
                 vm,
                 onNew = { vm.newChat(); input = ""; closeDrawer() },
                 onPick = { vm.openChat(it); input = ""; closeDrawer() },
-                onSettings = { showSettings = true; closeDrawer() },
                 onMemory = { showMemory = true; vm.refreshMemory(keepIndex = true); closeDrawer() },
+                onAgents = { showAgents = true; closeDrawer() },
                 onModels = { showModels = true; vm.refreshDevice(); closeDrawer() },
             )
         },
@@ -174,6 +181,7 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
                     },
                     navigationIcon = { IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Filled.Menu, "Chats") } },
                     actions = {
+                        AgentPicker(vm) { showAgents = true }
                         IconButton(onClick = { vm.newChat(); input = "" }, enabled = !vm.generating && vm.messages.isNotEmpty()) {
                             Icon(Icons.Filled.Add, "New chat")
                         }
@@ -198,11 +206,11 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
             }
         }
     }
-    if (showSettings) SettingsSheet(vm) { showSettings = false }
+    if (showSettings) AgentSheet(vm) { showSettings = false }
 }
 
 @Composable
-private fun ChatDrawer(vm: ChatViewModel, onNew: () -> Unit, onPick: (String) -> Unit, onSettings: () -> Unit, onMemory: () -> Unit, onModels: () -> Unit) {
+private fun ChatDrawer(vm: ChatViewModel, onNew: () -> Unit, onPick: (String) -> Unit, onMemory: () -> Unit, onAgents: () -> Unit, onModels: () -> Unit) {
     ModalDrawerSheet {
         Text("NPU Chat", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 28.dp, top = 24.dp, bottom = 16.dp))
         ExtendedFloatingActionButton(
@@ -220,7 +228,17 @@ private fun ChatDrawer(vm: ChatViewModel, onNew: () -> Unit, onPick: (String) ->
         LazyColumn(Modifier.weight(1f)) {
             items(vm.chats, key = { it.id }) { c ->
                 NavigationDrawerItem(
-                    label = { Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    label = {
+                        Column {
+                            Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (vm.agents.size > 1) Text(
+                                (vm.agents.firstOrNull { it.id == c.agent } ?: vm.agents.first()).label,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                maxLines = 1,
+                            )
+                        }
+                    },
                     selected = c.id == vm.chatId,
                     onClick = { onPick(c.id) },
                     badge = {
@@ -242,17 +260,18 @@ private fun ChatDrawer(vm: ChatViewModel, onNew: () -> Unit, onPick: (String) ->
             modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).padding(top = 12.dp),
         )
         NavigationDrawerItem(
+            label = { Text("Agents") },
+            badge = { Text(vm.agent.label, style = MaterialTheme.typography.labelMedium) },
+            icon = { Icon(Icons.Filled.Person, null) },
+            selected = false,
+            onClick = onAgents,
+            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+        )
+        NavigationDrawerItem(
             label = { Text("Memory") },
             icon = { Icon(Icons.Filled.Star, null) },
             selected = false,
             onClick = onMemory,
-            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
-        )
-        NavigationDrawerItem(
-            label = { Text("Settings") },
-            icon = { Icon(Icons.Filled.Settings, null) },
-            selected = false,
-            onClick = onSettings,
             modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).padding(bottom = 12.dp),
         )
     }
@@ -544,12 +563,12 @@ private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit
         }
         Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
             Row(Modifier.padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onTune) { Icon(painterResource(R.drawable.ic_tune), "Chat settings") }
+                IconButton(onClick = onTune) { Icon(painterResource(R.drawable.ic_tune), "Agent settings") }
                 TextField(
                     value = value,
                     onValueChange = onValue,
                     modifier = Modifier.weight(1f),
-                    placeholder = { Text(if (voice.listening) "Listening…" else voice.error ?: "Ask ${displayName(vm.activeRepo)}") },
+                    placeholder = { Text(if (voice.listening) "Listening…" else voice.error ?: "Ask ${if (vm.agent.id == DEFAULT_AGENT) displayName(vm.activeRepo) else vm.agent.label}") },
                     maxLines = 6,
                     colors = TextFieldDefaults.colors(
                         focusedContainerColor = Color.Transparent,
@@ -586,13 +605,22 @@ private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit
 }
 
 @Composable
-private fun SettingsSheet(vm: ChatViewModel, onDismiss: () -> Unit) {
+private fun AgentSheet(vm: ChatViewModel, onDismiss: () -> Unit) {
     val s = vm.settings
     val onChange = vm::updateSettings
     ModalBottomSheet(onDismissRequest = onDismiss) {
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp).verticalScroll(rememberScrollState())) {
-            Text("Settings", style = MaterialTheme.typography.headlineSmall)
+            Text("Agent", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(20.dp))
+            OutlinedTextField(
+                value = vm.agent.name,
+                onValueChange = vm::renameAgent,
+                label = { Text("Name") },
+                singleLine = true,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
             OutlinedTextField(
                 value = s.systemPrompt,
                 onValueChange = { onChange(s.copy(systemPrompt = it)) },
@@ -625,23 +653,30 @@ private fun SettingsSheet(vm: ChatViewModel, onDismiss: () -> Unit) {
             s.temperature?.let { t ->
                 Slider(value = t, onValueChange = { onChange(s.copy(temperature = it)) }, valueRange = 0f..1.5f, steps = 14)
             }
-            ListItem(
-                headlineContent = { Text("Context length · ${displayName(vm.activeRepo)}") },
-                supportingContent = { Text("How much of the chat the model can keep in mind. Longer uses more memory; changing it reloads the model.") },
-                colors = clear,
-            )
-            FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                val kv = vm.activeInfo?.kvBytesPerToken
-                FilterChip(vm.ctxChoice == null, { vm.setContext(null) }, { Text("Auto") }, enabled = !vm.generating && vm.ready)
-                vm.ctxOptions.forEach { n ->
-                    FilterChip(
-                        vm.ctxChoice == n,
-                        { vm.setContext(n) },
-                        { Text("${n / 1024}k" + (kv?.let { " · ${formatGb(it * n)}" } ?: "")) },
-                        enabled = !vm.generating && vm.ready,
-                    )
-                }
+        }
+    }
+}
+
+@Composable
+private fun AgentPicker(vm: ChatViewModel, onManage: () -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box {
+        AssistChip(
+            onClick = { open = true },
+            enabled = !vm.generating,
+            label = { Text(vm.agent.label, Modifier.widthIn(max = 120.dp), maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            trailingIcon = { Icon(Icons.Filled.ArrowDropDown, "Choose agent", Modifier.size(18.dp)) },
+        )
+        DropdownMenu(open, { open = false }) {
+            vm.agents.forEach { a ->
+                DropdownMenuItem(
+                    text = { Text(a.label) },
+                    onClick = { open = false; vm.selectAgent(a.id) },
+                    trailingIcon = if (a.id == vm.agent.id) ({ Icon(Icons.Filled.Check, "Current") }) else null,
+                )
             }
+            HorizontalDivider()
+            DropdownMenuItem(text = { Text("Manage agents") }, leadingIcon = { Icon(Icons.Filled.Settings, null) }, onClick = { open = false; onManage() })
         }
     }
 }

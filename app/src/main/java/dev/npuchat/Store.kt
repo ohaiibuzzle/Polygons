@@ -22,13 +22,14 @@ data class Chat(
     val summary: String = "",
     val summaryAt: Int = 0,
     val tokens: Int = 0,
+    val agent: String = DEFAULT_AGENT,
 )
 
 data class Settings(val systemPrompt: String = "", val thinking: Boolean = true, val temperature: Float? = null, val tools: Boolean = true)
 
 fun Chat.toJson(): JSONObject = JSONObject()
     .put("id", id).put("title", title).put("updated", updated)
-    .put("summary", summary).put("summaryAt", summaryAt).put("tokens", tokens)
+    .put("summary", summary).put("summaryAt", summaryAt).put("tokens", tokens).put("agent", agent)
     .put("messages", JSONArray(messages.map {
         JSONObject().put("role", it.role).put("content", it.content)
             .put("thinking", it.thinking).put("thinkMs", it.thinkMs).put("tps", it.tps)
@@ -39,7 +40,7 @@ fun chatFromJson(o: JSONObject): Chat {
     return Chat(o.getString("id"), o.getString("title"), o.getLong("updated"), List(a.length()) { i ->
         val m = a.getJSONObject(i)
         Msg(m.getString("role"), m.getString("content"), m.optString("thinking"), m.optLong("thinkMs"), m.optDouble("tps", 0.0))
-    }, o.optString("summary"), o.optInt("summaryAt"), o.optInt("tokens"))
+    }, o.optString("summary"), o.optInt("summaryAt"), o.optInt("tokens"), o.optString("agent", DEFAULT_AGENT))
 }
 
 // shortcut: whole chats are read to build the drawer list, fine for hundreds of chats; add an index file if it gets slow.
@@ -59,16 +60,46 @@ class ChatStore(root: File) {
     fun delete(id: String) = File(dir, "$id.json").delete()
 }
 
-fun SharedPreferences.settings() = Settings(
-    getString("system", "").orEmpty(),
-    getBoolean("thinking", true),
-    getFloat("temp", -1f).takeIf { it >= 0 },
-    getBoolean("tools", true),
+const val DEFAULT_AGENT = "default"
+
+/** One model, many personas: each agent has its own settings and its own memory folder. */
+data class Agent(val id: String, val name: String, val settings: Settings = Settings()) {
+    val label get() = name.ifBlank { "Untitled agent" }
+}
+
+fun Agent.toJson(): JSONObject = JSONObject().put("id", id).put("name", name)
+    .put("system", settings.systemPrompt).put("thinking", settings.thinking).put("tools", settings.tools)
+    .put("temp", settings.temperature?.toDouble() ?: JSONObject.NULL)
+
+fun agentFromJson(o: JSONObject) = Agent(
+    o.getString("id"), o.getString("name"),
+    Settings(o.optString("system"), o.optBoolean("thinking", true), if (o.isNull("temp")) null else o.getDouble("temp").toFloat(), o.optBoolean("tools", true)),
 )
 
-fun SharedPreferences.save(s: Settings) = edit()
-    .putString("system", s.systemPrompt).putBoolean("thinking", s.thinking).putFloat("temp", s.temperature ?: -1f).putBoolean("tools", s.tools)
-    .apply()
+class AgentStore(root: File, prefs: SharedPreferences) {
+    private val dir = File(root, "agents").apply { mkdirs() }
+
+    init {
+        // One-time move of the pre-agent global settings into the Default agent.
+        if (!File(dir, "$DEFAULT_AGENT.json").exists()) save(Agent(DEFAULT_AGENT, "Default", Settings(
+            prefs.getString("system", "").orEmpty(), prefs.getBoolean("thinking", true),
+            prefs.getFloat("temp", -1f).takeIf { it >= 0 }, prefs.getBoolean("tools", true),
+        )))
+    }
+
+    /** Default first, then the rest by name. */
+    fun list(): List<Agent> = dir.listFiles { f -> f.extension == "json" }.orEmpty()
+        .mapNotNull { runCatching { agentFromJson(JSONObject(it.readText())) }.getOrNull() }
+        .sortedWith(compareBy({ it.id != DEFAULT_AGENT }, { it.name.lowercase() }))
+
+    fun save(a: Agent) {
+        val tmp = File(dir, "${a.id}.tmp")
+        tmp.writeText(a.toJson().toString())
+        tmp.renameTo(File(dir, "${a.id}.json"))
+    }
+
+    fun delete(id: String) = id != DEFAULT_AGENT && File(dir, "$id.json").delete()
+}
 
 data class Split(val thinking: String, val answer: String, val inThinking: Boolean)
 
