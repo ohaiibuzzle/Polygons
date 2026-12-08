@@ -29,6 +29,13 @@ class StoreTest {
         assertEquals(null, matchSnippet(c, "tool result"))
     }
 
+    @Test fun cleansTitles() {
+        assertEquals("Lighthouse Basics", cleanTitle("Title: \"Lighthouse Basics.\"\nextra"))
+        assertEquals("Dog named Rex", cleanTitle("\n**Dog named Rex**"))
+        assertEquals(null, cleanTitle("  \n \"\" "))
+        assertEquals(48, cleanTitle("x".repeat(100))!!.length)
+    }
+
     @Test fun agentRoundTrips() {
         val a = Agent("work", "Work", Settings("Be terse", thinking = false, temperature = 0.3f, tools = false))
         assertEquals(a, agentFromJson(a.toJson()))

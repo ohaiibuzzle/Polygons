@@ -52,6 +52,12 @@ fun matchSnippet(c: Chat, q: String): String? {
     return (if (start > 0) "…" else "") + text.substring(start, (i + q.length + 60).coerceAtMost(text.length)).replace('\n', ' ')
 }
 
+/** Cleans a model-written chat title: first line, no label, quotes or trailing period; null when nothing usable is left. */
+fun cleanTitle(raw: String): String? = raw.trim().lineSequence().firstOrNull { it.isNotBlank() }
+    ?.trim()?.removePrefix("Title:")?.removePrefix("title:")?.trim()
+    ?.trim('"', '\'', '*', '#', ' ', '“', '”')?.removeSuffix(".")?.take(48)?.trim()
+    ?.takeIf { it.isNotEmpty() }
+
 class ChatStore(root: File) {
     private val dir = File(root, "chats").apply { mkdirs() }
 

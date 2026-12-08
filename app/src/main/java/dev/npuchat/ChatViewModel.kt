@@ -41,6 +41,7 @@ private const val DEFAULT_REPO = "LiquidAI/LFM3-1.7B-GGUF"
 private const val DEFAULT_QUANT = "Q4_0"
 private const val MAX_TOOL_ROUNDS = 6
 private const val TOOLS_PROMPT = "You can use tools: long-term memory (search_memory, remember, forget) and web search. Remember lasting facts about the user without being asked. Search memory when the user refers to something you may have saved."
+private const val TITLE_PROMPT = "Give this conversation a short title of 2 to 6 words. Reply with the title only."
 private const val SUMMARY_PROMPT = "Summarize our conversation so far for your own memory. Keep names, facts, numbers, decisions, code and open questions. Write only the summary, as short as it can be without losing them."
 
 data class LocalModel(val repo: String, val quant: String, val bytes: Long)
@@ -62,6 +63,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     var agent by mutableStateOf(agents.firstOrNull { it.id == prefs.getString("agent", DEFAULT_AGENT) } ?: agents.first())
         private set
     val settings get() = agent.settings
+    var autoTitle by mutableStateOf(prefs.getBoolean("auto_title", true))
+        private set
+    var groupByAgent by mutableStateOf(prefs.getBoolean("group_by_agent", false))
+        private set
+
+    fun updateAutoTitle(on: Boolean) { autoTitle = on; prefs.edit().putBoolean("auto_title", on).apply() }
+    fun updateGroupByAgent(on: Boolean) { groupByAgent = on; prefs.edit().putBoolean("group_by_agent", on).apply() }
 
     val chats = mutableStateListOf<Chat>()
     val messages = mutableStateListOf<Msg>()
@@ -432,6 +440,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     persist()
                     if (calls.any { it.name in setOf("remember", "forget") }) refreshMemory(keepIndex = true)
                 }
+                if (autoTitle && !stopped && messages.count { it.role == "user" } == 1) nameChat(llm)
             } catch (t: Throwable) {
                 Log.e(TAG, "generate failed", t)
                 if (t.message.orEmpty().contains("context length", ignoreCase = true)) {
@@ -483,6 +492,27 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             if (p.inThinking) messages[idx] = messages[idx].copy(content = p.thinking, thinking = "")
         }
         return if (s.tools) parseToolCalls(messages[idx].content) else emptyList()
+    }
+
+    /** Asks the model for a title after the first reply. Same template arguments as [reply], so the cached prefix covers everything but the request. */
+    private suspend fun nameChat(llm: LlmWrapper) {
+        val s = settings
+        val history = context(messages.size) + ChatMessage("user", TITLE_PROMPT)
+        val raw = StringBuilder()
+        runCatching {
+            val prompt = llm.applyChatTemplate(history.toTypedArray(), TOOLS_JSON.takeIf { s.tools }, false).getOrThrow().formattedText
+            llm.generateStreamFlow(prompt = prompt, config = GenerationConfig(maxTokens = 32)).collect { r ->
+                when (r) {
+                    is LlmStreamResult.Token -> raw.append(r.text)
+                    is LlmStreamResult.Error -> throw r.throwable
+                    is LlmStreamResult.Completed -> Unit
+                }
+            }
+            val p = splitThinking(raw.toString(), prompt.trimEnd().endsWith("<think>"))
+            val title = cleanTitle(if (p.inThinking) "" else p.answer) ?: return
+            val i = chats.indexOfFirst { it.id == chatId }
+            if (i >= 0) chats[i] = chats[i].copy(title = title).also { c -> viewModelScope.launch(Dispatchers.IO) { store.save(c) } }
+        }.onFailure { Log.w(TAG, "naming chat failed", it) }
     }
 
     /** What the model sees: system prompt and summary, then the messages after [summaryAt], up to [end]. Full history every turn: the llama_cpp plugin matches the cached token prefix, so switching chats or editing just rolls the KV cache back. */

@@ -68,7 +68,6 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.AssistChip
-import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.TextButton
@@ -114,6 +113,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
@@ -143,11 +144,18 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
     var showModels by rememberSaveable { mutableStateOf(false) }
     var showMemory by rememberSaveable { mutableStateOf(false) }
     var showAgents by rememberSaveable { mutableStateOf(false) }
+    var showAppSettings by rememberSaveable { mutableStateOf(false) }
     fun closeDrawer() = scope.launch { drawer.close() }
 
     BackHandler(showModels) { if (vm.detail != null) vm.closeDetail() else showModels = false }
     BackHandler(showMemory) { showMemory = false }
+    BackHandler(drawer.isOpen) { closeDrawer() }
     BackHandler(showAgents) { showAgents = false }
+    BackHandler(showAppSettings) { showAppSettings = false }
+    if (showAppSettings) {
+        SettingsScreen(vm) { showAppSettings = false }
+        return
+    }
     if (showAgents) {
         AgentsScreen(vm, onBack = { showAgents = false }, onEdit = { showAgents = false; showSettings = true })
         return
@@ -167,10 +175,11 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
         drawerContent = {
             ChatDrawer(
                 vm,
-                onNew = { vm.newChat(); input = ""; closeDrawer() },
+                open = drawer.currentValue == DrawerValue.Open,
                 onPick = { vm.openChat(it); input = ""; closeDrawer() },
                 onMemory = { showMemory = true; vm.refreshMemory(keepIndex = true); closeDrawer() },
                 onAgents = { showAgents = true; closeDrawer() },
+                onSettings = { showAppSettings = true; closeDrawer() },
                 onModels = { showModels = true; vm.refreshDevice(); closeDrawer() },
             )
         },
@@ -224,61 +233,78 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
 }
 
 @Composable
-private fun ChatDrawer(vm: ChatViewModel, onNew: () -> Unit, onPick: (String) -> Unit, onMemory: () -> Unit, onAgents: () -> Unit, onModels: () -> Unit) {
+private fun ChatDrawer(vm: ChatViewModel, open: Boolean, onPick: (String) -> Unit, onMemory: () -> Unit, onAgents: () -> Unit, onSettings: () -> Unit, onModels: () -> Unit) {
     ModalDrawerSheet {
-        Text("NPU Chat", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 28.dp, top = 24.dp, bottom = 16.dp))
-        ExtendedFloatingActionButton(
-            onClick = onNew,
-            icon = { Icon(Icons.Filled.Edit, null) },
-            text = { Text("New chat") },
-            modifier = Modifier.padding(horizontal = 16.dp),
-        )
+        var searching by rememberSaveable { mutableStateOf(false) }
         var query by rememberSaveable { mutableStateOf("") }
-        OutlinedTextField(
-            value = query,
-            onValueChange = { query = it },
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 16.dp),
-            placeholder = { Text("Search chats") },
-            leadingIcon = { Icon(Icons.Filled.Search, null) },
-            trailingIcon = if (query.isEmpty()) null else ({ IconButton(onClick = { query = "" }) { Icon(Icons.Filled.Close, "Clear search") } }),
-            singleLine = true,
-            shape = CircleShape,
-        )
+        LaunchedEffect(open) { if (!open) { searching = false; query = "" } }
+        // The search field exists only while searching, so opening the drawer has nothing to pull keyboard focus into.
+        Row(Modifier.fillMaxWidth().height(72.dp).padding(start = 28.dp, end = 12.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            if (searching) {
+                val focus = remember { FocusRequester() }
+                LaunchedEffect(Unit) { focus.requestFocus() }
+                TextField(
+                    value = query,
+                    onValueChange = { query = it },
+                    modifier = Modifier.weight(1f).focusRequester(focus),
+                    placeholder = { Text("Search chats") },
+                    singleLine = true,
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                )
+                IconButton(onClick = { searching = false; query = "" }) { Icon(Icons.Filled.Close, "Close search") }
+            } else {
+                Text("NPU Chat", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                IconButton(onClick = { searching = true }) { Icon(Icons.Filled.Search, "Search chats") }
+            }
+        }
         val q = query.trim()
         // shortcut: scans every message on each keystroke, fine for hundreds of chats; index them if it lags.
         val shown = if (q.isEmpty()) vm.chats.map { it to null } else vm.chats.mapNotNull { c ->
             if (c.title.contains(q, ignoreCase = true)) c to null else matchSnippet(c, q)?.let { c to it }
         }
-        Text(
-            if (q.isEmpty()) "Recent" else if (shown.isEmpty()) "No chats mention “$q”" else "${shown.size} found",
-            style = MaterialTheme.typography.labelLarge,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(start = 28.dp, top = 20.dp, bottom = 8.dp),
-        )
+        fun agentOf(c: Chat) = vm.agents.firstOrNull { it.id == c.agent } ?: vm.agents.first()
+        val grouped = vm.groupByAgent && q.isEmpty()
+        val sections = if (grouped) vm.agents.mapNotNull { a -> shown.filter { agentOf(it.first).id == a.id }.takeIf { it.isNotEmpty() }?.let { a.label to it } }
+        else listOf((if (q.isEmpty()) "Recent" else if (shown.isEmpty()) "No chats mention “$q”" else "${shown.size} found") to shown)
         LazyColumn(Modifier.weight(1f)) {
-            items(shown, key = { it.first.id }) { (c, snippet) ->
-                NavigationDrawerItem(
-                    label = {
-                        Column {
-                            Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (snippet != null || vm.agents.size > 1) Text(
-                                snippet ?: (vm.agents.firstOrNull { it.id == c.agent } ?: vm.agents.first()).label,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    },
-                    selected = c.id == vm.chatId,
-                    onClick = { onPick(c.id) },
-                    badge = {
-                        IconButton(onClick = { vm.deleteChat(c.id) }, enabled = !(vm.generating && c.id == vm.chatId)) {
-                            Icon(Icons.Filled.Delete, "Delete chat")
-                        }
-                    },
-                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).animateItem(),
-                )
+            sections.forEachIndexed { i, (header, rows) ->
+                item(key = "h:$i") {
+                    Text(
+                        header,
+                        style = MaterialTheme.typography.labelLarge,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(start = 28.dp, top = 20.dp, bottom = 8.dp).animateItem(),
+                    )
+                }
+                items(rows, key = { it.first.id }) { (c, snippet) ->
+                    NavigationDrawerItem(
+                        label = {
+                            Column {
+                                Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                if (snippet != null || (!grouped && vm.agents.size > 1)) Text(
+                                    snippet ?: agentOf(c).label,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        },
+                        selected = c.id == vm.chatId,
+                        onClick = { onPick(c.id) },
+                        badge = {
+                            IconButton(onClick = { vm.deleteChat(c.id) }, enabled = !(vm.generating && c.id == vm.chatId)) {
+                                Icon(Icons.Filled.Delete, "Delete chat")
+                            }
+                        },
+                        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).animateItem(),
+                    )
+                }
             }
         }
         HorizontalDivider(Modifier.padding(horizontal = 28.dp))
@@ -303,6 +329,13 @@ private fun ChatDrawer(vm: ChatViewModel, onNew: () -> Unit, onPick: (String) ->
             icon = { Icon(Icons.Filled.Star, null) },
             selected = false,
             onClick = onMemory,
+            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
+        )
+        NavigationDrawerItem(
+            label = { Text("Settings") },
+            icon = { Icon(Icons.Filled.Settings, null) },
+            selected = false,
+            onClick = onSettings,
             modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).padding(bottom = 12.dp),
         )
     }
