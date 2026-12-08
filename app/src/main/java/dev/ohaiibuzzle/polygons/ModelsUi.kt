@@ -119,7 +119,7 @@ fun ModelsScreen(vm: ChatViewModel, onBack: () -> Unit) {
             }
             vm.searchResults?.let { results ->
                 if (results.isEmpty() && !vm.searching) item(key = "none") {
-                    Text("No ungated GGUF repos found.", Modifier.padding(28.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("No downloadable models found.", Modifier.padding(28.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 group("Search results", results) { m ->
                     ListItem(
@@ -153,7 +153,7 @@ fun ModelsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                     Column(Modifier.padding(bottom = 16.dp)) {
                         ListItem(
                             headlineContent = { Text("Context length · ${displayName(vm.activeRepo)}") },
-                            supportingContent = { Text("How much of the chat the model can keep in mind. Longer uses more memory; changing it reloads the model.") },
+                            supportingContent = { Text("How much of the chat the model can keep track of. Changing it reloads the model.") },
                             colors = clear,
                         )
                         FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -266,19 +266,19 @@ private fun Summary(info: GgufInfo?, estimates: List<Estimate>, rec: Estimate?) 
     Column(Modifier.padding(horizontal = 28.dp, vertical = 4.dp)) {
         Text(
             info?.let { "${it.arch} · ${it.layers} layers · KV cache %.0f MB per 1k tokens · up to %dk context".format(it.kvBytesPerToken * 1024 / 1e6, it.maxContext / 1024) }
-                ?: "Couldn't read the model header, so estimates assume a 512 MB KV cache.",
+                ?: "Couldn't read model details. Memory estimates may be inaccurate.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
         if (rec == null) {
             val why = when {
-                estimates.none { it.npu } -> "None of these quantizations can run on the Hexagon NPU, so this model would run on the CPU."
-                else -> "Every NPU-compatible file is too big for this phone's memory or storage."
+                estimates.none { it.npu } -> "None of these quantizations can run on the Hexagon NPU. This model will run on the CPU instead."
+                else -> "All NPU-compatible files are too large for this phone."
             }
             Warning(why, Modifier.padding(top = 12.dp))
         } else if (estimates.any { !it.npu }) {
             Text(
-                "Files marked CPU fallback use weight types the Hexagon NPU can't run, so most of the work happens on the CPU and is much slower.",
+                "Files marked CPU fallback can't run on the Hexagon NPU and will be much slower.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(top = 8.dp),
@@ -335,7 +335,7 @@ private fun QuantCard(vm: ChatViewModel, repo: String, e: Estimate, recommended:
             }
             val warning = when {
                 e.verdict == Verdict.TOO_BIG -> "Needs about ${formatGb(e.ramNeeded)} of this phone's ${formatGb(vm.totalRam)} RAM. It will probably fail to load."
-                e.verdict == Verdict.TIGHT -> "Uses a large share of RAM. Android may close the app when memory runs low."
+                e.verdict == Verdict.TIGHT -> "Uses a large amount of RAM. Android may close the app."
                 e.verdict == Verdict.NO_SPACE -> "Needs ${formatGb(e.bytes)} of storage, but only ${formatGb(vm.freeStorage)} is free."
                 else -> null
             }

@@ -282,7 +282,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             val d = runCatching {
                 withContext(Dispatchers.IO) {
                     val files = hfListQuants(repo).sortedBy { it.bytes }
-                    if (files.isEmpty()) error("No GGUF files GenieX can load in this repo")
+                    if (files.isEmpty()) error("This model has no files that can run on this phone")
                     // Every quant shares the same metadata; the smallest file is the quickest to open.
                     ModelDetail(repo, files, runCatching { hfReadInfo(repo, files.first().firstFile) }.getOrNull())
                 }
@@ -445,7 +445,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 Log.e(TAG, "generate failed", t)
                 if (t.message.orEmpty().contains("context length", ignoreCase = true)) {
                     tokens = nCtx
-                    status = "Out of context, reply cut off"
+                    status = "Reply cut off: context length reached"
                 } else status = "Error: ${t.message}"
             } finally {
                 generating = false

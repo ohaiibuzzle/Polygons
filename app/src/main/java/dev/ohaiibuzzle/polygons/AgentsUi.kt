@@ -51,7 +51,7 @@ fun AgentsScreen(vm: ChatViewModel, onBack: () -> Unit, onEdit: () -> Unit) {
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text("Agents") },
-                subtitle = { Text("One model, each with its own instructions and memory") },
+                subtitle = { Text("An agent is a collection of independent memories and settings.") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 scrollBehavior = scroll,
             )
@@ -103,7 +103,7 @@ fun AgentsScreen(vm: ChatViewModel, onBack: () -> Unit, onEdit: () -> Unit) {
         AlertDialog(
             onDismissRequest = { deleting = null },
             title = { Text("Delete ${a.label}?") },
-            text = { Text("Its memory notes are deleted too. Its chats stay and open with Default.") },
+            text = { Text("Memories from ${a.label} will be deleted. Chats will be re-assigned to the Default agent.") },
             confirmButton = { TextButton(onClick = { vm.deleteAgent(id); deleting = null }) { Text("Delete") } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text("Cancel") } },
         )

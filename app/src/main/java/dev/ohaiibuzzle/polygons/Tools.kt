@@ -23,7 +23,7 @@ fun visibleText(content: String): String =
 fun ToolCall.label(): String = when (name) {
     "search_memory" -> "Searched memory for “${args["query"]}”"
     "remember" -> "Remembered: ${args["text"]}"
-    "forget" -> "Forgot note ${args["id"]}"
+    "forget" -> "Forgot memory ${args["id"]}"
     "web_search" -> "Searched the web for “${args["query"]}”"
     "fetch_page" -> "Read ${args["url"]}"
     else -> "Called $name"

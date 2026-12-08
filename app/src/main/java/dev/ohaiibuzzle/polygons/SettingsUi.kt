@@ -34,8 +34,8 @@ import androidx.compose.ui.unit.dp
 fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val rows = listOf(
-        Triple("Auto-title chats", "After the first reply, the model names the chat. Takes a moment on the NPU.", vm.autoTitle to vm::updateAutoTitle),
-        Triple("Group chats by agent", "List chats under each agent instead of one timeline.", vm.groupByAgent to vm::updateGroupByAgent),
+        Triple("Auto-title chats", "Rename the chat based on context from the first reply.", vm.autoTitle to vm::updateAutoTitle),
+        Triple("Group chats by agent", "Group chats in the sidebar by agent.", vm.groupByAgent to vm::updateGroupByAgent),
     )
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),

@@ -91,7 +91,7 @@ fun MemoryScreen(vm: ChatViewModel, onBack: () -> Unit) {
         vm.deleteNote(n.id)
         scope.launch {
             snackbar.currentSnackbarData?.dismiss()
-            if (snackbar.showSnackbar("Note deleted", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) {
+            if (snackbar.showSnackbar("Memory deleted", "Undo", duration = SnackbarDuration.Short) == SnackbarResult.ActionPerformed) {
                 vm.saveNote(n.text, n.id, n.updated)
             }
         }
@@ -102,13 +102,13 @@ fun MemoryScreen(vm: ChatViewModel, onBack: () -> Unit) {
         topBar = {
             LargeFlexibleTopAppBar(
                 title = { Text("Memory") },
-                subtitle = { Text(if (notes.isEmpty()) "Things ${vm.agent.label} knows about you" else "${vm.agent.label} · ${notes.size} notes · $inMind always in mind") },
+                subtitle = { Text(if (notes.isEmpty()) "Things ${vm.agent.label} knows about you" else "${vm.agent.label} · ${notes.size} memories · $inMind always in mind") },
                 navigationIcon = { IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") } },
                 scrollBehavior = scroll,
             )
         },
         floatingActionButton = {
-            ExtendedFloatingActionButton(onClick = { editing = NEW }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Add note") })
+            ExtendedFloatingActionButton(onClick = { editing = NEW }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Add memory") })
         },
         snackbarHost = { SnackbarHost(snackbar) },
     ) { pad ->
@@ -127,7 +127,7 @@ fun MemoryScreen(vm: ChatViewModel, onBack: () -> Unit) {
                     value = query,
                     onValueChange = { query = it },
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp, bottom = 8.dp),
-                    placeholder = { Text("Search notes") },
+                    placeholder = { Text("Search memories") },
                     leadingIcon = { Icon(Icons.Filled.Search, null) },
                     singleLine = true,
                     shape = CircleShape,
@@ -136,14 +136,14 @@ fun MemoryScreen(vm: ChatViewModel, onBack: () -> Unit) {
             if (q.isNotEmpty()) {
                 val hits = notes.filter { it.text.contains(q, ignoreCase = true) }
                 if (hits.isEmpty()) item(key = "none") {
-                    Text("No notes mention “$q”.", Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text("No memories mention “$q”.", Modifier.padding(12.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
                 notes(hits, { editing = it }, ::delete)
             } else {
                 section("Always in mind", "The model sees these in every new chat.")
                 notes(notes.take(inMind), { editing = it }, ::delete)
                 if (inMind < notes.size) {
-                    section("Searched when needed", "Older notes don't fit in the model's context. It looks them up when a chat calls for it.")
+                    section("Searched when needed", "Older memories are only looked up when needed.")
                     notes(notes.drop(inMind), { editing = it }, ::delete)
                 }
             }
@@ -219,7 +219,7 @@ private fun EmptyMemory(modifier: Modifier) {
         Text("Nothing remembered yet", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Say “remember that…” in a chat, or add a note yourself. Notes stay on this phone.",
+            "Say “remember that…” in a chat, or add one yourself. Memories stay on this phone.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
@@ -234,7 +234,7 @@ private fun NoteEditor(n: Note, onSave: (String) -> Unit, onDelete: () -> Unit, 
     LaunchedEffect(Unit) { focus.requestFocus() }
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.imePadding().padding(horizontal = 24.dp).padding(bottom = 24.dp)) {
-            Text(if (n.id.isEmpty()) "New note" else "Edit note", style = MaterialTheme.typography.headlineSmall)
+            Text(if (n.id.isEmpty()) "New memory" else "Edit memory", style = MaterialTheme.typography.headlineSmall)
             Spacer(Modifier.height(16.dp))
             OutlinedTextField(
                 value = text,
@@ -245,7 +245,7 @@ private fun NoteEditor(n: Note, onSave: (String) -> Unit, onDelete: () -> Unit, 
                 modifier = Modifier.fillMaxWidth().focusRequester(focus),
             )
             Text(
-                "Keep it to one fact. The first line is what the model sees at a glance.",
+                "One fact per memory. The first line is used as its summary.",
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.padding(start = 16.dp, top = 6.dp),

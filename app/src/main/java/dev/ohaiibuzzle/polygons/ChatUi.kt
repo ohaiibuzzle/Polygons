@@ -484,7 +484,7 @@ private fun SummaryDivider(summary: String) {
             Surface(shape = RoundedCornerShape(20.dp), color = MaterialTheme.colorScheme.surfaceContainer) {
                 Column(Modifier.padding(16.dp)) {
                     Text(
-                        "The model now remembers the messages above only through this summary:",
+                        "The messages above were replaced with this summary:",
                         style = MaterialTheme.typography.labelMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                     )
@@ -631,7 +631,7 @@ private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit
             ) {
                 Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        if (vm.summarizing) "Summarizing your chat…" else "The model is reaching its context length. To keep going, summarize your chat",
+                        if (vm.summarizing) "Summarizing your chat…" else "This chat is almost full. Summarize it to continue.",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onTertiaryContainer,
                         modifier = Modifier.weight(1f),
@@ -723,13 +723,13 @@ private fun AgentSheet(vm: ChatViewModel, onDismiss: () -> Unit) {
             val clear = ListItemDefaults.colors(containerColor = Color.Transparent)
             ListItem(
                 headlineContent = { Text("Thinking") },
-                supportingContent = { Text("Let the model reason before answering, if it supports it. Slower, usually smarter.") },
+                supportingContent = { Text("Think before replying, if the model supports it. Slower, but usually more accurate.") },
                 trailingContent = { Switch(s.thinking, { onChange(s.copy(thinking = it)) }) },
                 colors = clear,
             )
             ListItem(
                 headlineContent = { Text("Tools & memory") },
-                supportingContent = { Text("Let the model remember facts about you and search the web. Uses a few hundred tokens of context.") },
+                supportingContent = { Text("Allow the model to save memories and search the web. Uses some of the context length.") },
                 trailingContent = { Switch(s.tools, { onChange(s.copy(tools = it)) }) },
                 colors = clear,
             )
