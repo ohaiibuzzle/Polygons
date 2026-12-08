@@ -2,6 +2,7 @@
 
 package dev.ohaiibuzzle.polygons
 
+import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -35,6 +36,8 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
@@ -44,6 +47,7 @@ fun AgentsScreen(vm: ChatViewModel, onBack: () -> Unit, onEdit: () -> Unit) {
     val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var deleting by rememberSaveable { mutableStateOf<String?>(null) }
     val agents = vm.agents.toList()
+    val ctx = LocalContext.current
 
     Scaffold(
         modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
@@ -88,6 +92,9 @@ fun AgentsScreen(vm: ChatViewModel, onBack: () -> Unit, onEdit: () -> Unit) {
                                 overflow = TextOverflow.Ellipsis,
                             )
                         }
+                        if (a.settings.shell) IconButton(onClick = {
+                            if (!WorkspaceProvider.browse(ctx, a.id)) Toast.makeText(ctx, "Open your Files app and look under Polygons.", Toast.LENGTH_LONG).show()
+                        }) { Icon(painterResource(R.drawable.ic_folder), "Files of ${a.label}") }
                         if (a.id != DEFAULT_AGENT) IconButton(onClick = { deleting = a.id }, enabled = !vm.generating) {
                             Icon(Icons.Filled.Delete, "Delete ${a.label}")
                         }
