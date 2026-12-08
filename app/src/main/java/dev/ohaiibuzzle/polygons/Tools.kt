@@ -10,18 +10,6 @@ import java.net.URLEncoder
 
 data class ToolCall(val name: String, val args: Map<String, String>)
 
-private val callRe = Regex("""<tool_call>\s*<function=([\w.-]+)>(.*?)(?:</function>|$)""", RegexOption.DOT_MATCHES_ALL)
-private val paramRe = Regex("""<parameter=([\w.-]+)>\n?(.*?)\n?</parameter>""", RegexOption.DOT_MATCHES_ALL)
-
-/** Tool calls in LFM3's XML format. Tolerates a missing closing tag when generation stopped early. */
-fun parseToolCalls(text: String): List<ToolCall> = callRe.findAll(text).map { m ->
-    ToolCall(m.groupValues[1], paramRe.findAll(m.groupValues[2]).associate { it.groupValues[1] to it.groupValues[2].trim() })
-}.toList()
-
-/** The reply as the user should see it: tool-call markup removed, including a half-streamed one. */
-fun visibleText(content: String): String =
-    content.replace(Regex("""<tool_call>.*?(</tool_call>|$)""", RegexOption.DOT_MATCHES_ALL), "").trim()
-
 fun ToolCall.label(): String = when (name) {
     "search_memory" -> "Searched memory for “${args["query"]}”"
     "remember" -> "Remembered: ${args["text"]}"

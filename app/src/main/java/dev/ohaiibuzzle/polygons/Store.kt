@@ -11,6 +11,7 @@ data class Msg(
     val thinking: String = "",
     val thinkMs: Long = 0,
     val tps: Double = 0.0,
+    val calls: List<ToolCall> = emptyList(),
 )
 
 /** Messages before [summaryAt] are shown but replaced by [summary] in the model's context; [tokens] is the last measured context size. */
@@ -33,20 +34,32 @@ fun Chat.toJson(): JSONObject = JSONObject()
     .put("messages", JSONArray(messages.map {
         JSONObject().put("role", it.role).put("content", it.content)
             .put("thinking", it.thinking).put("thinkMs", it.thinkMs).put("tps", it.tps)
+            .put("calls", JSONArray(it.calls.map { c -> JSONObject().put("name", c.name).put("args", JSONObject(c.args)) }))
     }))
 
 fun chatFromJson(o: JSONObject): Chat {
     val a = o.getJSONArray("messages")
     return Chat(o.getString("id"), o.getString("title"), o.getLong("updated"), List(a.length()) { i ->
         val m = a.getJSONObject(i)
-        Msg(m.getString("role"), m.getString("content"), m.optString("thinking"), m.optLong("thinkMs"), m.optDouble("tps", 0.0))
+        val msg = Msg(m.getString("role"), m.getString("content"), m.optString("thinking"), m.optLong("thinkMs"), m.optDouble("tps", 0.0))
+        val calls = m.optJSONArray("calls")
+        when {
+            calls != null -> msg.copy(calls = List(calls.length()) { j ->
+                val c = calls.getJSONObject(j)
+                val args = c.getJSONObject("args")
+                ToolCall(c.getString("name"), args.keys().asSequence().associateWith { args.getString(it) })
+            })
+            // Chats from before calls were stored apart kept LFM3's raw markup in the content.
+            msg.role == "assistant" -> msg.copy(content = ChatFormat.LFM.visible(msg.content), calls = ChatFormat.LFM.calls(msg.content))
+            else -> msg
+        }
     }, o.optString("summary"), o.optInt("summaryAt"), o.optInt("tokens"), o.optString("agent", DEFAULT_AGENT))
 }
 
 // shortcut: whole chats are read to build the drawer list, fine for hundreds of chats; add an index file if it gets slow.
 /** A short piece of the first user or assistant message mentioning [q], or null when none does. */
 fun matchSnippet(c: Chat, q: String): String? {
-    val text = c.messages.asSequence().filter { it.role != "tool" }.map { visibleText(it.content) }.firstOrNull { it.contains(q, ignoreCase = true) } ?: return null
+    val text = c.messages.asSequence().filter { it.role != "tool" }.map { it.content }.firstOrNull { it.contains(q, ignoreCase = true) } ?: return null
     val i = text.indexOf(q, ignoreCase = true)
     val start = (i - 30).coerceAtLeast(0)
     return (if (start > 0) "…" else "") + text.substring(start, (i + q.length + 60).coerceAtMost(text.length)).replace('\n', ' ')
@@ -110,13 +123,4 @@ class AgentStore(root: File, prefs: SharedPreferences) {
     fun save(a: Agent) = write(dir, a.id, a.toJson())
 
     fun delete(id: String) = id != DEFAULT_AGENT && File(dir, "$id.json").delete()
-}
-
-data class Split(val thinking: String, val answer: String, val inThinking: Boolean)
-
-/** Splits LFM3 output into reasoning and answer. The template may open `<think>` inside the prompt itself. */
-fun splitThinking(raw: String, opensThink: Boolean): Split = when {
-    "</think>" in raw -> Split(raw.substringBefore("</think>").removePrefix("<think>").trim(), raw.substringAfter("</think>").trimStart(), false)
-    opensThink || raw.trimStart().startsWith("<think>") -> Split(raw.trimStart().removePrefix("<think>").trim(), "", true)
-    else -> Split("", raw, false)
 }

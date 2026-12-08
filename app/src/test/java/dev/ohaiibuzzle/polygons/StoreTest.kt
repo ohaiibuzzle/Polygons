@@ -4,20 +4,14 @@ import org.junit.Assert.assertEquals
 import org.junit.Test
 
 class StoreTest {
-    @Test fun splitsReasoning() {
-        assertEquals(Split("hmm", "", true), splitThinking("hmm", opensThink = true))
-        assertEquals(Split("hmm", "Paris.", false), splitThinking("hmm</think>\n\nParis.", opensThink = true))
-        assertEquals(Split("hmm", "", true), splitThinking("<think>hmm", opensThink = false))
-        assertEquals(Split("hmm", "Paris.", false), splitThinking("<think>hmm</think>Paris.", opensThink = false))
-        assertEquals(Split("", "Paris.", false), splitThinking("Paris.", opensThink = false))
-    }
-
     @Test fun chatRoundTrips() {
-        val c = Chat("id", "t", 42, listOf(Msg("user", "hi \"there\"\n"), Msg("assistant", "yo", "why", 1200, 47.5)))
+        val c = Chat("id", "t", 42, listOf(Msg("user", "hi \"there\"\n"), Msg("assistant", "yo", "why", 1200, 47.5, listOf(ToolCall("remember", mapOf("text" to "x")))), Msg("tool", "Saved.")))
         assertEquals(c, chatFromJson(c.toJson()))
         val summarized = c.copy(summary = "they said hi", summaryAt = 2, tokens = 1234)
         assertEquals(summarized, chatFromJson(summarized.toJson()))
         assertEquals("work", chatFromJson(c.copy(agent = "work").toJson()).agent)
+        val old = c.toJson().apply { getJSONArray("messages").getJSONObject(1).remove("calls").also { getJSONArray("messages").getJSONObject(1).put("content", "Ok.\n<tool_call>\n<function=forget>\n<parameter=id>\nab\n</parameter>\n</function>\n</tool_call>") } }
+        assertEquals(Msg("assistant", "Ok.", "why", 1200, 47.5, listOf(ToolCall("forget", mapOf("id" to "ab")))), chatFromJson(old).messages[1])
     }
 
     @Test fun snippetsSearchHits() {

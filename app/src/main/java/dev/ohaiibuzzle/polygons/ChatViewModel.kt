@@ -24,6 +24,7 @@ import com.geniex.sdk.bean.LlmStreamResult
 import com.geniex.sdk.bean.ModelConfig
 import com.geniex.sdk.bean.ModelPullInput
 import com.geniex.sdk.bean.SamplerConfig
+import com.geniex.sdk.bean.ToolCall as SdkToolCall
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -31,6 +32,7 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import org.json.JSONObject
 import java.io.File
 import java.util.Locale
 import java.util.UUID
@@ -123,6 +125,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     val nearLimit get() = nCtx > 0 && tokens >= nCtx * 0.8
 
     private var llm: LlmWrapper? = null
+    private var format = ChatFormat.LFM
     private var downloadJob: Job? = null
     private var sdkReady = false
     private var onNpu = true
@@ -205,6 +208,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     )
                 )
                 .build().getOrThrow()
+            format = llm!!.applyChatTemplate(ChatFormat.PROBE, null, true).getOrNull()?.formattedText?.let(ChatFormat::from) ?: ChatFormat.LFM
             activeRepo = repo
             activeInfo = info
             ctxOptions = options
@@ -455,15 +459,15 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         var thinkMs = 0L
         try {
             val prompt = llm.applyChatTemplate(history.toTypedArray(), TOOLS_JSON.takeIf { s.tools }, s.thinking).getOrThrow().formattedText
-            opensThink = prompt.trimEnd().endsWith("<think>")
+            opensThink = format.opensThink(prompt)
             val config = GenerationConfig(maxTokens = 8192, samplerConfig = s.temperature?.let { SamplerConfig(temperature = it) })
             llm.generateStreamFlow(prompt = prompt, config = config).collect { r ->
                 when (r) {
                     is LlmStreamResult.Token -> {
                         raw.append(r.text)
-                        val p = splitThinking(raw.toString(), opensThink)
+                        val p = format.split(raw.toString(), opensThink)
                         if (p.inThinking) thinkMs = System.currentTimeMillis() - start
-                        messages[idx] = messages[idx].copy(content = p.answer, thinking = p.thinking, thinkMs = thinkMs)
+                        messages[idx] = messages[idx].copy(content = format.visible(p.answer), calls = format.calls(p.answer), thinking = p.thinking, thinkMs = thinkMs)
                     }
                     is LlmStreamResult.Completed -> r.profile.let {
                         messages[idx] = messages[idx].copy(tps = it.decodingSpeed)
@@ -477,11 +481,11 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             }
         } finally {
             // Stopped or failed mid-reasoning: show the reasoning as the reply rather than an empty bubble.
-            val p = splitThinking(raw.toString(), opensThink)
+            val p = format.split(raw.toString(), opensThink)
             if (p.inThinking) messages[idx] = messages[idx].copy(content = p.thinking, thinking = "")
-            if (messages[idx].content.isBlank() && messages[idx].thinking.isBlank()) messages.removeAt(idx)
+            if (messages[idx].let { it.content.isBlank() && it.thinking.isBlank() && it.calls.isEmpty() }) messages.removeAt(idx)
         }
-        return if (s.tools) parseToolCalls(messages.getOrNull(idx)?.content.orEmpty()) else emptyList()
+        return if (s.tools) messages.getOrNull(idx)?.calls.orEmpty() else emptyList()
     }
 
     /** Asks the model for a title after the first reply. Same template arguments as [reply], so the cached prefix covers everything but the request. */
@@ -505,7 +509,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                 is LlmStreamResult.Completed -> Unit
             }
         }
-        return splitThinking(raw.toString(), prompt.trimEnd().endsWith("<think>")).takeUnless { it.inThinking }?.answer
+        return format.split(raw.toString(), format.opensThink(prompt)).takeUnless { it.inThinking }?.answer?.let(format::visible)
     }
 
     /** What the model sees: system prompt and summary, then the messages after [summaryAt], up to [end]. Full history every turn: the llama_cpp plugin matches the cached token prefix, so switching chats or editing just rolls the KV cache back. */
@@ -515,8 +519,21 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             .filter { it.isNotBlank() }.joinToString("\n\n")
         return buildList {
             if (system.isNotEmpty()) add(ChatMessage("system", system))
-            // Passing the reasoning back lets the template re-render tool rounds as generated, keeping the KV prefix match.
-            for (i in summaryAt until end) add(ChatMessage(messages[i].role, messages[i].content, reasoningContent = messages[i].thinking.ifEmpty { null }))
+            // Structured calls and the reasoning let the template re-render tool rounds as generated, keeping the KV prefix match;
+            // some templates (Gemma) also drop tool results that don't follow a structured call.
+            val pending = ArrayDeque<SdkToolCall>()
+            for (i in summaryAt until end) {
+                val m = messages[i]
+                add(when (m.role) {
+                    "assistant" -> {
+                        val calls = m.calls.mapIndexed { j, c -> SdkToolCall("call_${i}_$j", c.name, JSONObject(c.args).toString()) }
+                        pending.clear(); pending += calls
+                        ChatMessage("assistant", m.content, calls, reasoningContent = m.thinking.ifEmpty { null })
+                    }
+                    "tool" -> pending.removeFirstOrNull()?.let { ChatMessage("tool", m.content, toolCallId = it.id, toolName = it.name) } ?: ChatMessage("tool", m.content)
+                    else -> ChatMessage(m.role, m.content)
+                })
+            }
         }
     }
 

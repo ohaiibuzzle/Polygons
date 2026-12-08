@@ -122,6 +122,12 @@ import com.mikepenz.markdown.m3.Markdown
 import com.mikepenz.markdown.m3.markdownTypography
 import com.mikepenz.markdown.model.rememberMarkdownState
 import kotlinx.coroutines.launch
+import com.mikepenz.markdown.compose.components.markdownComponents
+import com.mikepenz.markdown.compose.elements.MarkdownTable
+import com.mikepenz.markdown.compose.elements.MarkdownTableHeader
+import com.mikepenz.markdown.compose.elements.MarkdownTableRow
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
 
 private val quickActions = listOf(
     "Summarize" to "Summarize this.",
@@ -504,11 +510,20 @@ private fun UserBubble(m: Msg, editing: Boolean, canEdit: Boolean, onEdit: () ->
     }
 }
 
+// The library cuts every table cell to one ellipsized line; wrap instead, the table already scrolls sideways.
+private val wrappingTables = markdownComponents(table = {
+    MarkdownTable(
+        it.content, it.node, style = it.typography.table,
+        headerBlock = { c, n, w, s -> MarkdownTableHeader(c, n, w, s, Alignment.Top, maxLines = Int.MAX_VALUE) },
+        rowBlock = { c, n, w, s -> MarkdownTableRow(c, n, w, s, verticalAlignment = Alignment.Top, maxLines = Int.MAX_VALUE) },
+    )
+})
+
 @Composable
 private fun AssistantMessage(m: Msg, streaming: Boolean, canRegenerate: Boolean, onRegenerate: () -> Unit, onMemory: () -> Unit) {
     val ctx = LocalContext.current
-    val text = visibleText(m.content)
-    val calls = parseToolCalls(m.content)
+    val text = m.content
+    val calls = m.calls
     Column(Modifier.fillMaxWidth().animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())) {
         if (m.thinking.isNotEmpty()) ThinkingBlock(m, active = streaming && m.content.isEmpty())
         when {
@@ -516,8 +531,10 @@ private fun AssistantMessage(m: Msg, streaming: Boolean, canRegenerate: Boolean,
             text.isNotEmpty() -> Markdown(
                 rememberMarkdownState(text, retainState = true),
                 typography = with(MaterialTheme.typography) {
-                    markdownTypography(h1 = headlineSmall, h2 = titleLarge, h3 = titleMedium, h4 = titleMedium, h5 = titleSmall, h6 = titleSmall)
+                    fun bold(t: TextStyle) = t.copy(fontWeight = FontWeight.Bold)
+                    markdownTypography(h1 = bold(headlineSmall), h2 = bold(titleLarge), h3 = bold(titleMedium), h4 = bold(titleMedium), h5 = bold(titleSmall), h6 = bold(titleSmall))
                 },
+                components = wrappingTables,
             )
             streaming && m.thinking.isEmpty() && calls.isEmpty() -> LoadingIndicator(Modifier.size(40.dp))
         }

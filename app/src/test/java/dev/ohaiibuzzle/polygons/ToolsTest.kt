@@ -6,14 +6,6 @@ import org.junit.Test
 import java.nio.file.Files
 
 class ToolsTest {
-    @Test fun parsesToolCalls() {
-        val out = "Let me check.\n<tool_call>\n<function=search_memory>\n<parameter=query>\ndog name\n</parameter>\n</function>\n</tool_call>"
-        assertEquals(listOf(ToolCall("search_memory", mapOf("query" to "dog name"))), parseToolCalls(out))
-        assertEquals("Let me check.", visibleText(out))
-        assertEquals(listOf(ToolCall("search_memory", emptyMap())), parseToolCalls("<tool_call>\n<function=search_memory>\n"))
-        assertEquals("Hi", visibleText("Hi <tool_call>\n<function=rem"))
-    }
-
     @Test fun memorySearchAndIndex() {
         val m = Memory(Files.createTempDirectory("mem").toFile())
         val dog = m.add("User's dog is called Rex")
