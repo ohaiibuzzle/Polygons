@@ -424,8 +424,10 @@ private fun EmptyState(onPick: (String) -> Unit) {
 @Composable
 private fun MessageList(vm: ChatViewModel, onEdit: (Int) -> Unit, onMemory: () -> Unit) {
     val list = rememberLazyListState()
-    val last = vm.messages.lastIndex
-    LaunchedEffect(vm.messages.size) { list.animateScrollToItem(0) }
+    // One snapshot so item count and indexing agree when the list shrinks mid-measure.
+    val messages = vm.messages.toList()
+    val last = messages.lastIndex
+    LaunchedEffect(messages.size) { list.animateScrollToItem(0) }
     // reverseLayout keeps the newest message pinned to the bottom while it streams.
     LazyColumn(
         Modifier.fillMaxSize(),
@@ -434,10 +436,10 @@ private fun MessageList(vm: ChatViewModel, onEdit: (Int) -> Unit, onMemory: () -
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp),
     ) {
-        if (vm.summary.isNotEmpty() && vm.summaryAt == vm.messages.size) item(key = "summary") { SummaryDivider(vm.summary) }
-        items(vm.messages.size, key = { last - it }) { r ->
+        if (vm.summary.isNotEmpty() && vm.summaryAt == messages.size) item(key = "summary") { SummaryDivider(vm.summary) }
+        items(messages.size, key = { last - it }) { r ->
             val i = last - r
-            val m = vm.messages[i]
+            val m = messages[i]
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 if (m.role == "user") {
                     UserBubble(m, editing = vm.editing == i, canEdit = !vm.generating && i >= vm.summaryAt, onEdit = { onEdit(i) })
