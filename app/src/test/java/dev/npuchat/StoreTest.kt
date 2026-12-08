@@ -1,0 +1,19 @@
+package dev.npuchat
+
+import org.junit.Assert.assertEquals
+import org.junit.Test
+
+class StoreTest {
+    @Test fun splitsReasoning() {
+        assertEquals(Split("hmm", "", true), splitThinking("hmm", opensThink = true))
+        assertEquals(Split("hmm", "Paris.", false), splitThinking("hmm</think>\n\nParis.", opensThink = true))
+        assertEquals(Split("hmm", "", true), splitThinking("<think>hmm", opensThink = false))
+        assertEquals(Split("hmm", "Paris.", false), splitThinking("<think>hmm</think>Paris.", opensThink = false))
+        assertEquals(Split("", "Paris.", false), splitThinking("Paris.", opensThink = false))
+    }
+
+    @Test fun chatRoundTrips() {
+        val c = Chat("id", "t", 42, listOf(Msg("user", "hi \"there\"\n"), Msg("assistant", "yo", "why", 1200, 47.5)))
+        assertEquals(c, chatFromJson(c.toJson()))
+    }
+}

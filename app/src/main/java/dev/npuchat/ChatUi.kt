@@ -1,0 +1,475 @@
+@file:OptIn(ExperimentalMaterial3Api::class, ExperimentalMaterial3ExpressiveApi::class, ExperimentalLayoutApi::class)
+
+package dev.npuchat
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.material3.ContainedLoadingIndicator
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
+import androidx.compose.material3.ExtendedFloatingActionButton
+import androidx.compose.material3.FilledIconButton
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.InputChip
+import androidx.compose.material3.LinearWavyProgressIndicator
+import androidx.compose.material3.ListItem
+import androidx.compose.material3.ListItemDefaults
+import androidx.compose.material3.LoadingIndicator
+import androidx.compose.material3.MaterialShapes
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.NavigationDrawerItemDefaults
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SuggestionChip
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.TopAppBar
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material3.toShape
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.mikepenz.markdown.m3.Markdown
+import com.mikepenz.markdown.m3.markdownTypography
+import com.mikepenz.markdown.model.rememberMarkdownState
+import kotlinx.coroutines.launch
+
+private val suggestions = listOf("Explain how an NPU works", "Write a haiku about the sea", "Plan a cosy weekend", "Give me a quick pasta recipe")
+
+@Composable
+fun ChatApp(vm: ChatViewModel = viewModel()) {
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var input by rememberSaveable { mutableStateOf("") }
+    fun closeDrawer() = scope.launch { drawer.close() }
+
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        drawerContent = {
+            ChatDrawer(
+                vm,
+                onNew = { vm.newChat(); input = ""; closeDrawer() },
+                onPick = { vm.openChat(it); input = ""; closeDrawer() },
+                onSettings = { showSettings = true; closeDrawer() },
+            )
+        },
+    ) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = { Text(vm.chats.firstOrNull { it.id == vm.chatId }?.title ?: "NPU Chat", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    subtitle = { Text(vm.status, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    navigationIcon = { IconButton(onClick = { scope.launch { drawer.open() } }) { Icon(Icons.Filled.Menu, "Chats") } },
+                    actions = {
+                        IconButton(onClick = { vm.newChat(); input = "" }, enabled = !vm.generating && vm.messages.isNotEmpty()) {
+                            Icon(Icons.Filled.Add, "New chat")
+                        }
+                    },
+                )
+            },
+            bottomBar = {
+                if (vm.ready) Composer(
+                    vm, input, { input = it },
+                    onSend = { vm.send(input); input = "" },
+                    onCancelEdit = { vm.cancelEdit(); input = "" },
+                )
+            },
+        ) { pad ->
+            Box(Modifier.padding(pad).fillMaxSize()) {
+                when {
+                    !vm.ready -> LoadingPane(vm)
+                    vm.messages.isEmpty() -> EmptyState(vm::send)
+                    else -> MessageList(vm, onEdit = { i -> vm.startEdit(i)?.let { input = it } })
+                }
+            }
+        }
+    }
+    if (showSettings) SettingsSheet(vm.settings, vm::updateSettings) { showSettings = false }
+}
+
+@Composable
+private fun ChatDrawer(vm: ChatViewModel, onNew: () -> Unit, onPick: (String) -> Unit, onSettings: () -> Unit) {
+    ModalDrawerSheet {
+        Text("NPU Chat", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.padding(start = 28.dp, top = 24.dp, bottom = 16.dp))
+        ExtendedFloatingActionButton(
+            onClick = onNew,
+            icon = { Icon(Icons.Filled.Edit, null) },
+            text = { Text("New chat") },
+            modifier = Modifier.padding(horizontal = 16.dp),
+        )
+        Text(
+            "Recent",
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 28.dp, top = 24.dp, bottom = 8.dp),
+        )
+        LazyColumn(Modifier.weight(1f)) {
+            items(vm.chats, key = { it.id }) { c ->
+                NavigationDrawerItem(
+                    label = { Text(c.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                    selected = c.id == vm.chatId,
+                    onClick = { onPick(c.id) },
+                    badge = {
+                        IconButton(onClick = { vm.deleteChat(c.id) }, enabled = !(vm.generating && c.id == vm.chatId)) {
+                            Icon(Icons.Filled.Delete, "Delete chat")
+                        }
+                    },
+                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).animateItem(),
+                )
+            }
+        }
+        HorizontalDivider(Modifier.padding(horizontal = 28.dp))
+        NavigationDrawerItem(
+            label = { Text("Settings") },
+            icon = { Icon(Icons.Filled.Settings, null) },
+            selected = false,
+            onClick = onSettings,
+            modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding).padding(vertical = 12.dp),
+        )
+    }
+}
+
+@Composable
+private fun LoadingPane(vm: ChatViewModel) {
+    Column(Modifier.fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+        if (vm.failed) {
+            Icon(Icons.Filled.Warning, null, Modifier.size(56.dp), tint = MaterialTheme.colorScheme.error)
+        } else {
+            ContainedLoadingIndicator(Modifier.size(96.dp))
+        }
+        Spacer(Modifier.height(28.dp))
+        Text(
+            when {
+                vm.failed -> "Couldn't start the model"
+                vm.downloadProgress != null -> "Getting LFM3 ready"
+                else -> "Waking up the NPU"
+            },
+            style = MaterialTheme.typography.headlineSmall,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(vm.status, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, textAlign = TextAlign.Center)
+        vm.downloadProgress?.let { p ->
+            Spacer(Modifier.height(28.dp))
+            LinearWavyProgressIndicator(progress = { p }, modifier = Modifier.fillMaxWidth())
+        }
+    }
+}
+
+@Composable
+private fun EmptyState(onPick: (String) -> Unit) {
+    val spin by rememberInfiniteTransition(label = "spin").animateFloat(
+        0f, 360f, infiniteRepeatable(tween(20_000, easing = LinearEasing), RepeatMode.Restart), label = "spin",
+    )
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp),
+        Arrangement.Center,
+        Alignment.CenterHorizontally,
+    ) {
+        Box(contentAlignment = Alignment.Center) {
+            Box(
+                Modifier.size(120.dp)
+                    .graphicsLayer { rotationZ = spin }
+                    .clip(MaterialShapes.Cookie9Sided.toShape())
+                    .background(MaterialTheme.colorScheme.primaryContainer),
+            )
+            Icon(painterResource(R.drawable.ic_sparkle), null, Modifier.size(48.dp), tint = MaterialTheme.colorScheme.onPrimaryContainer)
+        }
+        Spacer(Modifier.height(28.dp))
+        Text("What's on your mind?", style = MaterialTheme.typography.headlineMedium)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            "LFM3-1.7B runs entirely on this phone's NPU. Nothing leaves the device.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(24.dp))
+        FlowRow(
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+            verticalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            suggestions.forEach { SuggestionChip(onClick = { onPick(it) }, label = { Text(it) }, shape = RoundedCornerShape(16.dp)) }
+        }
+    }
+}
+
+@Composable
+private fun MessageList(vm: ChatViewModel, onEdit: (Int) -> Unit) {
+    val list = rememberLazyListState()
+    val last = vm.messages.lastIndex
+    LaunchedEffect(vm.messages.size) { list.animateScrollToItem(0) }
+    // reverseLayout keeps the newest message pinned to the bottom while it streams.
+    LazyColumn(
+        Modifier.fillMaxSize(),
+        state = list,
+        reverseLayout = true,
+        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(16.dp),
+    ) {
+        items(vm.messages.size, key = { last - it }) { r ->
+            val i = last - r
+            val m = vm.messages[i]
+            if (m.role == "user") {
+                UserBubble(m, editing = vm.editing == i, canEdit = !vm.generating, onEdit = { onEdit(i) })
+            } else {
+                AssistantMessage(m, streaming = vm.generating && i == last, canRegenerate = !vm.generating && i == last, onRegenerate = vm::regenerate)
+            }
+        }
+    }
+}
+
+@Composable
+private fun UserBubble(m: Msg, editing: Boolean, canEdit: Boolean, onEdit: () -> Unit) {
+    val ctx = LocalContext.current
+    var menu by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(28.dp, 28.dp, 8.dp, 28.dp)
+    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Box {
+            Surface(
+                shape = shape,
+                color = if (editing) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.primaryContainer,
+                modifier = Modifier.widthIn(max = 300.dp).clip(shape).combinedClickable(onClick = {}, onLongClick = { menu = true }),
+            ) {
+                Text(m.content, Modifier.padding(horizontal = 18.dp, vertical = 12.dp), style = MaterialTheme.typography.bodyLarge)
+            }
+            DropdownMenu(menu, { menu = false }, shape = RoundedCornerShape(20.dp)) {
+                DropdownMenuItem(
+                    text = { Text("Copy") },
+                    leadingIcon = { Icon(painterResource(R.drawable.ic_copy), null) },
+                    onClick = { copy(ctx, m.content); menu = false },
+                )
+                if (canEdit) DropdownMenuItem(
+                    text = { Text("Edit & resend") },
+                    leadingIcon = { Icon(Icons.Filled.Edit, null) },
+                    onClick = { onEdit(); menu = false },
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun AssistantMessage(m: Msg, streaming: Boolean, canRegenerate: Boolean, onRegenerate: () -> Unit) {
+    val ctx = LocalContext.current
+    Column(Modifier.fillMaxWidth().animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())) {
+        if (m.thinking.isNotEmpty()) ThinkingBlock(m, active = streaming && m.content.isEmpty())
+        when {
+            // shortcut: re-parses the whole reply per token, fine at this model's reply lengths; switch to rememberStreamingMarkdownState if long replies stutter.
+            m.content.isNotEmpty() -> Markdown(
+                rememberMarkdownState(m.content, retainState = true),
+                typography = with(MaterialTheme.typography) {
+                    markdownTypography(h1 = headlineSmall, h2 = titleLarge, h3 = titleMedium, h4 = titleMedium, h5 = titleSmall, h6 = titleSmall)
+                },
+            )
+            streaming && m.thinking.isEmpty() -> LoadingIndicator(Modifier.size(40.dp))
+        }
+        if (!streaming && m.content.isNotEmpty()) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = { copy(ctx, m.content) }) {
+                    Icon(painterResource(R.drawable.ic_copy), "Copy", Modifier.size(18.dp))
+                }
+                if (canRegenerate) IconButton(onClick = onRegenerate) {
+                    Icon(Icons.Filled.Refresh, "Regenerate", Modifier.size(20.dp))
+                }
+                if (m.tps > 0) Text(
+                    "%.1f tok/s".format(m.tps),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(start = 4.dp),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ThinkingBlock(m: Msg, active: Boolean) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        modifier = Modifier.padding(bottom = 8.dp).animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()),
+    ) {
+        Column {
+            Row(
+                Modifier.clickable { open = !open }.padding(horizontal = 14.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (active) {
+                    LoadingIndicator(Modifier.size(28.dp))
+                } else {
+                    Icon(painterResource(R.drawable.ic_sparkle), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+                }
+                Spacer(Modifier.width(8.dp))
+                Text(if (active) "Thinking…" else "Thought for %.1fs".format(m.thinkMs / 1000.0), style = MaterialTheme.typography.labelLarge)
+                Spacer(Modifier.width(4.dp))
+                Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (open) "Hide reasoning" else "Show reasoning", Modifier.size(20.dp))
+            }
+            if (open) Text(
+                m.thinking,
+                Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+        }
+    }
+}
+
+@Composable
+private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit, onSend: () -> Unit, onCancelEdit: () -> Unit) {
+    Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
+        AnimatedVisibility(vm.editing != null) {
+            InputChip(
+                selected = true,
+                onClick = onCancelEdit,
+                label = { Text("Editing message") },
+                trailingIcon = { Icon(Icons.Filled.Close, "Cancel edit", Modifier.size(18.dp)) },
+                modifier = Modifier.padding(start = 8.dp, bottom = 4.dp),
+            )
+        }
+        Surface(shape = RoundedCornerShape(32.dp), color = MaterialTheme.colorScheme.surfaceContainerHigh) {
+            Row(Modifier.padding(start = 4.dp, end = 6.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextField(
+                    value = value,
+                    onValueChange = onValue,
+                    modifier = Modifier.weight(1f),
+                    placeholder = { Text("Ask LFM3") },
+                    maxLines = 6,
+                    colors = TextFieldDefaults.colors(
+                        focusedContainerColor = Color.Transparent,
+                        unfocusedContainerColor = Color.Transparent,
+                        focusedIndicatorColor = Color.Transparent,
+                        unfocusedIndicatorColor = Color.Transparent,
+                    ),
+                )
+                FilledIconButton(
+                    onClick = if (vm.generating) vm::stop else onSend,
+                    shapes = IconButtonDefaults.shapes(),
+                    enabled = vm.generating || value.isNotBlank(),
+                    modifier = Modifier.size(52.dp),
+                ) {
+                    Icon(
+                        painterResource(if (vm.generating) R.drawable.ic_stop else R.drawable.ic_arrow_up),
+                        if (vm.generating) "Stop" else "Send",
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsSheet(s: Settings, onChange: (Settings) -> Unit, onDismiss: () -> Unit) {
+    ModalBottomSheet(onDismissRequest = onDismiss) {
+        Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 32.dp).verticalScroll(rememberScrollState())) {
+            Text("Settings", style = MaterialTheme.typography.headlineSmall)
+            Spacer(Modifier.height(20.dp))
+            OutlinedTextField(
+                value = s.systemPrompt,
+                onValueChange = { onChange(s.copy(systemPrompt = it)) },
+                label = { Text("System prompt") },
+                placeholder = { Text("e.g. You are a concise, friendly assistant.") },
+                minLines = 3,
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            val clear = ListItemDefaults.colors(containerColor = Color.Transparent)
+            ListItem(
+                headlineContent = { Text("Thinking") },
+                supportingContent = { Text("Let LFM3 reason before answering. Slower, usually smarter.") },
+                trailingContent = { Switch(s.thinking, { onChange(s.copy(thinking = it)) }) },
+                colors = clear,
+            )
+            ListItem(
+                headlineContent = { Text("Custom temperature") },
+                supportingContent = { Text(s.temperature?.let { "%.1f · higher is more creative".format(it) } ?: "Using the model's recommended sampling") },
+                trailingContent = { Switch(s.temperature != null, { onChange(s.copy(temperature = if (it) 0.7f else null)) }) },
+                colors = clear,
+            )
+            s.temperature?.let { t ->
+                Slider(value = t, onValueChange = { onChange(s.copy(temperature = it)) }, valueRange = 0f..1.5f, steps = 14)
+            }
+        }
+    }
+}
+
+private fun copy(ctx: Context, text: String) =
+    ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("message", text))
