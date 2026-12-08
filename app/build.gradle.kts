@@ -16,7 +16,26 @@ android {
     }
     buildFeatures { compose = true }
     // Hexagon skels (libggml-htp-v*.so) must exist as real files on disk for FastRPC to load them.
-    packaging { jniLibs { useLegacyPackaging = true } }
+    packaging {
+        jniLibs {
+            useLegacyPackaging = true
+            // The app runs GGUF through the llama.cpp plugin only; GenieX's QAIRT/QNN runtime is ~200 MB of unused libs.
+            excludes += listOf(
+                "**/libgeniex_plugin_qairt.so", "**/libgeniex_vlm.so", "**/libgeniex_core.so", "**/libgeniex-proc*.so",
+                "**/libQnn*.so", "**/libhta_*.so", "**/libPlatformValidatorShared.so", "**/libCalculator_skel.so",
+                "**/libcalculator.so", "**/libomp.so",
+            )
+        }
+    }
+    buildTypes {
+        release {
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // shortcut: signed with the debug key so it installs over dev builds; add a real keystore before publishing.
+            signingConfig = signingConfigs.getByName("debug")
+        }
+    }
 }
 
 dependencies {
