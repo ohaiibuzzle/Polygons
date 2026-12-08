@@ -223,7 +223,7 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
                 when {
                     !vm.ready -> LoadingPane(vm) { showModels = true; vm.refreshDevice() }
                     vm.attachment != null -> SharedText(vm.attachment!!, vm.ready && !vm.generating, vm::send) { vm.attachment = null }
-                    vm.messages.isEmpty() -> EmptyState(displayName(vm.activeRepo), vm::send)
+                    vm.messages.isEmpty() -> EmptyState(vm::send)
                     else -> MessageList(vm, onEdit = { i -> vm.startEdit(i)?.let { input = it } }, onMemory = { showMemory = true; vm.refreshMemory(keepIndex = true) })
                 }
             }
@@ -400,7 +400,7 @@ private fun SharedText(text: String, enabled: Boolean, onAction: (String) -> Uni
 }
 
 @Composable
-private fun EmptyState(model: String, onPick: (String) -> Unit) {
+private fun EmptyState(onPick: (String) -> Unit) {
     val spin by rememberInfiniteTransition(label = "spin").animateFloat(
         0f, 360f, infiniteRepeatable(tween(20_000, easing = LinearEasing), RepeatMode.Restart), label = "spin",
     )
@@ -420,13 +420,6 @@ private fun EmptyState(model: String, onPick: (String) -> Unit) {
         }
         Spacer(Modifier.height(28.dp))
         Text("What's on your mind?", style = MaterialTheme.typography.headlineMedium)
-        Spacer(Modifier.height(8.dp))
-        Text(
-            "$model runs entirely on this phone. Only web lookups it makes leave the device.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-        )
         Spacer(Modifier.height(24.dp))
         FlowRow(
             horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),

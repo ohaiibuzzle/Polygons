@@ -219,7 +219,7 @@ private fun EmptyMemory(modifier: Modifier) {
         Text("Nothing remembered yet", style = MaterialTheme.typography.headlineSmall)
         Spacer(Modifier.height(8.dp))
         Text(
-            "Say “remember that…” in a chat, or add one yourself. Memories stay on this phone.",
+            "Say “remember that…” in a chat, or add one yourself.",
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center,
