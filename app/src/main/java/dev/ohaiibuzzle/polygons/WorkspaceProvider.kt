@@ -11,7 +11,6 @@ import android.provider.DocumentsContract.Document
 import android.provider.DocumentsContract.Root
 import android.provider.DocumentsProvider
 import android.webkit.MimeTypeMap
-import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
 
@@ -20,7 +19,7 @@ import java.io.FileNotFoundException
  * Document ids are paths under sandbox/workspace prefixed with "ws", e.g. "ws/default/notes.txt".
  */
 class WorkspaceProvider : DocumentsProvider() {
-    private val base by lazy { File(context!!.filesDir, "sandbox/workspace").apply { mkdirs() }.canonicalFile }
+    private val base by lazy { workspaceRoot(context!!).apply { mkdirs() }.canonicalFile }
 
     override fun onCreate() = true
 
@@ -114,9 +113,7 @@ class WorkspaceProvider : DocumentsProvider() {
         return if (c.path.startsWith(base.path + "/")) "$ROOT/" + c.path.removePrefix(base.path + "/") else null
     }
 
-    private fun agentNames(): Map<String, String> = File(context!!.filesDir, "agents").listFiles { f -> f.extension == "json" }.orEmpty()
-        .mapNotNull { runCatching { agentFromJson(JSONObject(it.readText())) }.getOrNull() }
-        .associate { it.id to it.label }
+    private fun agentNames(): Map<String, String> = readAll(File(context!!.filesDir, "agents"), ::agentFromJson).associate { it.id to it.label }
 
     private fun changed(parentId: String) =
         context!!.contentResolver.notifyChange(DocumentsContract.buildChildDocumentsUri(AUTHORITY, parentId), null)
@@ -132,7 +129,7 @@ class WorkspaceProvider : DocumentsProvider() {
 
         /** Opens the system file browser at the Polygons root, with [agent]'s folder in it; false if no app on this device can. */
         fun browse(ctx: Context, agent: String): Boolean {
-            File(ctx.filesDir, "sandbox/workspace/$agent").mkdirs()
+            File(workspaceRoot(ctx), agent).mkdirs()
             // DocumentsUI ignores VIEW on a folder (it opened Downloads on the Honor) but honours a root.
             val intent = Intent(Intent.ACTION_VIEW).setDataAndType(DocumentsContract.buildRootUri(AUTHORITY, "ws"), Root.MIME_TYPE_ITEM)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -39,10 +39,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
@@ -77,7 +75,7 @@ private fun <T> LazyListScope.group(title: String, list: List<T>, row: @Composab
 @Composable
 fun ModelsScreen(vm: ChatViewModel, onBack: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
-    val clear = ListItemDefaults.colors(containerColor = Color.Transparent)
+    val clear = clearListItemColors()
     BackScaffold("Models", onBack, subtitle = "This phone: ${formatGb(vm.totalRam)} RAM · ${formatGb(vm.freeStorage)} free") { pad ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = 32.dp)) {
             item(key = "search") {

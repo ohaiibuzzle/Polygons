@@ -15,7 +15,7 @@ class Sandbox(private val ctx: Context) {
     private val rootfs = File(base, "rootfs")
     private val lib = ctx.applicationInfo.nativeLibraryDir
 
-    fun workspace(agent: String) = File(base, "workspace/$agent")
+    fun workspace(agent: String) = File(workspaceRoot(ctx), agent)
 
     /** Throws away the shared rootfs and everything installed in it; workspaces stay. The next command unpacks a fresh one. */
     @Synchronized
@@ -93,6 +93,9 @@ class Sandbox(private val ctx: Context) {
         const val KEEP = 8 * 1024
     }
 }
+
+/** Holds one workspace folder per agent, shared with [WorkspaceProvider]. */
+fun workspaceRoot(ctx: Context) = File(ctx.filesDir, "sandbox/workspace")
 
 /** Fits command output in a tool result; errors usually sit at the end, so the tail gets most of the room. */
 fun headTail(s: String, head: Int = 800, tail: Int = 2000) =

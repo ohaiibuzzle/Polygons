@@ -66,7 +66,6 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ListItem
-import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.AssistChip
@@ -146,52 +145,36 @@ private fun bareFieldColors() = TextFieldDefaults.colors(
     unfocusedIndicatorColor = Color.Transparent,
 )
 
+private enum class Screen { Models, Memory, Agents, Settings, Shell }
+
 private val suggestions = listOf("Explain how an NPU works", "Write a haiku about the sea", "Plan a cosy weekend", "Give me a quick pasta recipe")
 
 @Composable
 fun ChatApp(vm: ChatViewModel = viewModel()) {
     val drawer = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
-    var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showAgentSheet by rememberSaveable { mutableStateOf(false) }
     var input by rememberSaveable { mutableStateOf("") }
-    var showModels by rememberSaveable { mutableStateOf(false) }
-    var showMemory by rememberSaveable { mutableStateOf(false) }
-    var showAgents by rememberSaveable { mutableStateOf(false) }
-    var showAppSettings by rememberSaveable { mutableStateOf(false) }
-    var showShell by rememberSaveable { mutableStateOf(false) }
+    var screen by rememberSaveable { mutableStateOf<Screen?>(null) }
     fun closeDrawer() = scope.launch { drawer.close() }
-    fun openModels() { showModels = true; vm.refreshDevice() }
-    fun openMemory() { showMemory = true; vm.refreshMemory(keepIndex = true) }
+    fun openModels() { screen = Screen.Models; vm.refreshDevice() }
+    fun openMemory() { screen = Screen.Memory; vm.refreshMemory(keepIndex = true) }
 
-    BackHandler(showModels) { if (vm.detail != null) vm.closeDetail() else showModels = false }
-    BackHandler(showMemory) { showMemory = false }
     BackHandler(drawer.isOpen) { closeDrawer() }
-    BackHandler(showAgents) { showAgents = false }
-    BackHandler(showAppSettings) { showAppSettings = false }
-    BackHandler(showShell) { showShell = false }
+    BackHandler(screen != null) { if (screen == Screen.Models && vm.detail != null) vm.closeDetail() else screen = null }
     vm.browsing?.let {
         BrowserScreen(it, vm::finishBrowsing)
         return
     }
-    if (showShell) {
-        ShellScreen(vm) { showShell = false }
-        return
-    }
-    if (showAppSettings) {
-        SettingsScreen(vm) { showAppSettings = false }
-        return
-    }
-    if (showAgents) {
-        AgentsScreen(vm, onBack = { showAgents = false }, onEdit = { showAgents = false; showSettings = true })
-        return
-    }
-    if (showMemory) {
-        MemoryScreen(vm) { showMemory = false }
-        return
-    }
-    if (showModels) {
-        val d = vm.detail
-        if (d != null) ModelDetailScreen(vm, d, vm::closeDetail) else ModelsScreen(vm) { showModels = false }
+    screen?.let { s ->
+        val back = { screen = null }
+        when (s) {
+            Screen.Shell -> ShellScreen(vm, back)
+            Screen.Settings -> SettingsScreen(vm, back)
+            Screen.Agents -> AgentsScreen(vm, onBack = back, onEdit = { screen = null; showAgentSheet = true })
+            Screen.Memory -> MemoryScreen(vm, back)
+            Screen.Models -> vm.detail?.let { ModelDetailScreen(vm, it, vm::closeDetail) } ?: ModelsScreen(vm, back)
+        }
         return
     }
 
@@ -203,8 +186,8 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
                 open = drawer.currentValue == DrawerValue.Open,
                 onPick = { vm.openChat(it); input = ""; closeDrawer() },
                 onMemory = { openMemory(); closeDrawer() },
-                onAgents = { showAgents = true; closeDrawer() },
-                onSettings = { showAppSettings = true; closeDrawer() },
+                onAgents = { screen = Screen.Agents; closeDrawer() },
+                onSettings = { screen = Screen.Settings; closeDrawer() },
                 onModels = { openModels(); closeDrawer() },
             )
         },
@@ -218,7 +201,7 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
                                 vm.chats.firstOrNull { it.id == vm.chatId }?.title ?: "Polygons",
                                 style = MaterialTheme.typography.titleMedium, maxLines = 1, overflow = TextOverflow.Ellipsis,
                             )
-                            AgentModelPill(vm, onManage = { showAgents = true }, onModels = ::openModels)
+                            AgentModelPill(vm, onManage = { screen = Screen.Agents }, onModels = ::openModels)
                             Text(
                                 vm.status,
                                 style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -240,7 +223,7 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
                     vm, input, { input = it },
                     onSend = { vm.send(input); input = "" },
                     onCancelEdit = { vm.cancelEdit(); input = "" },
-                    onTune = { showSettings = true },
+                    onTune = { showAgentSheet = true },
                 )
             },
         ) { pad ->
@@ -254,7 +237,7 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
             }
         }
     }
-    if (showSettings) AgentSheet(vm, onShell = { showSettings = false; showShell = true }) { showSettings = false }
+    if (showAgentSheet) AgentSheet(vm, onShell = { showAgentSheet = false; screen = Screen.Shell }) { showAgentSheet = false }
 }
 
 @Composable
@@ -723,7 +706,7 @@ private fun AgentSheet(vm: ChatViewModel, onShell: () -> Unit, onDismiss: () -> 
                 ListItem(
                     headlineContent = { Text("Open shell") },
                     supportingContent = { Text("Run commands in this agent's sandbox yourself, to fix what went wrong.") },
-                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    colors = clearListItemColors(),
                     modifier = Modifier.clickable(onClick = onShell),
                 )
             }
@@ -742,21 +725,13 @@ private fun ModelItem(vm: ChatViewModel, s: Settings, onChange: (Settings) -> Un
                 Text(own?.let { "${displayName(it)} · switching to this agent reloads the model, which takes a moment" } ?: "App default · ${displayName(vm.defaultRepo)}")
             },
             trailingContent = { Icon(Icons.Filled.ArrowDropDown, null) },
-            colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+            colors = clearListItemColors(),
             modifier = Modifier.clickable(enabled = !vm.generating) { open = true },
         )
         DropdownMenu(open, { open = false }) {
-            DropdownMenuItem(
-                text = { Text("App default · ${displayName(vm.defaultRepo)}") },
-                onClick = { open = false; onChange(s.copy(model = null)) },
-                trailingIcon = if (own == null) ({ Icon(Icons.Filled.Check, "Current") }) else null,
-            )
+            CheckItem("App default · ${displayName(vm.defaultRepo)}", own == null) { open = false; onChange(s.copy(model = null)) }
             vm.localModels.forEach { m ->
-                DropdownMenuItem(
-                    text = { Text(displayName(m.repo)) },
-                    onClick = { open = false; onChange(s.copy(model = m.repo)) },
-                    trailingIcon = if (own == m.repo) ({ Icon(Icons.Filled.Check, "Current") }) else null,
-                )
+                CheckItem(displayName(m.repo), own == m.repo) { open = false; onChange(s.copy(model = m.repo)) }
             }
         }
     }
@@ -784,11 +759,7 @@ private fun AgentModelPill(vm: ChatViewModel, onManage: () -> Unit, onModels: ()
         }
         DropdownMenu(open, { open = false }) {
             vm.agents.forEach { a ->
-                DropdownMenuItem(
-                    text = { Text(a.label) },
-                    onClick = { open = false; vm.selectAgent(a.id) },
-                    trailingIcon = if (a.id == vm.agent.id) ({ Icon(Icons.Filled.Check, "Current") }) else null,
-                )
+                CheckItem(a.label, a.id == vm.agent.id) { open = false; vm.selectAgent(a.id) }
             }
             HorizontalDivider()
             DropdownMenuItem(text = { Text("Manage agents") }, leadingIcon = { Icon(Icons.Filled.Person, null) }, onClick = { open = false; onManage() })
@@ -796,6 +767,13 @@ private fun AgentModelPill(vm: ChatViewModel, onManage: () -> Unit, onModels: ()
         }
     }
 }
+
+@Composable
+private fun CheckItem(text: String, checked: Boolean, onClick: () -> Unit) = DropdownMenuItem(
+    text = { Text(text) },
+    onClick = onClick,
+    trailingIcon = if (checked) ({ Icon(Icons.Filled.Check, "Current") }) else null,
+)
 
 private fun copy(ctx: Context, text: String) =
     ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("message", text))

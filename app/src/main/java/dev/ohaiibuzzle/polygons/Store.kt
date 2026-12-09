@@ -71,7 +71,7 @@ fun cleanTitle(raw: String): String? = raw.trim().lineSequence().firstOrNull { i
     ?.trim('"', '\'', '*', '#', ' ', '“', '”')?.removeSuffix(".")?.take(48)?.trim()
     ?.takeIf { it.isNotEmpty() }
 
-private fun <T> readAll(dir: File, parse: (JSONObject) -> T): List<T> = dir.listFiles { f -> f.extension == "json" }.orEmpty()
+internal fun <T> readAll(dir: File, parse: (JSONObject) -> T): List<T> = dir.listFiles { f -> f.extension == "json" }.orEmpty()
     .mapNotNull { runCatching { parse(JSONObject(it.readText())) }.getOrNull() }
 
 private fun write(dir: File, id: String, o: JSONObject) {

@@ -110,21 +110,16 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         }
     }
 
-    /** Asks the user whether a long tool run should go on; the same answer path as command approval, so Stop also says no. */
-    private suspend fun keepGoing(): Boolean {
+    /** Waits for [answerCommand] while [show] puts the question on screen; Stop also answers no. */
+    private suspend fun askUser(show: (Boolean) -> Unit): Boolean {
         val d = CompletableDeferred<Boolean>().also { approval = it }
-        askingToContinue = true
-        return try { d.await() } finally { askingToContinue = false; approval = null }
+        show(true)
+        return try { d.await() } finally { show(false); approval = null }
     }
 
     private suspend fun runCommand(c: ToolCall): String {
         val cmd = c.args["command"]?.takeIf { it.isNotBlank() } ?: return "Error: missing command"
-        if (!settings.autoRun) {
-            val d = CompletableDeferred<Boolean>().also { approval = it }
-            pendingCommand = cmd
-            val ok = try { d.await() } finally { pendingCommand = null; approval = null }
-            if (!ok) return "The user declined to run this command."
-        }
+        if (!settings.autoRun && !askUser { pendingCommand = if (it) cmd else null }) return "The user declined to run this command."
         return shell(cmd)
     }
 
@@ -501,7 +496,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (generating) return
         val a = Agent(UUID.randomUUID().toString().take(8), "New agent")
         agents += a
-        viewModelScope.launch(diskIo) { agentStore.save(a) }
+        saveAgent(a)
         selectAgent(a.id)
     }
 
@@ -539,7 +534,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
                     for (c in calls) messages += Msg("tool", runTool(c))
                     persist()
                     if (calls.any { it.name in setOf("remember", "forget") }) refreshMemory(keepIndex = true)
-                    if (++round % MAX_TOOL_ROUNDS == 0 && !keepGoing()) break
+                    if (++round % MAX_TOOL_ROUNDS == 0 && !askUser { askingToContinue = it }) break
                 }
                 if (autoTitle && !stopped && messages.count { it.role == "user" } == 1) nameChat(llm)
             } catch (t: Throwable) {

@@ -77,7 +77,7 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
                     ListItem(
                         headlineContent = { Text(if (vm.resettingSandbox) "Resetting…" else "Reset Linux environment") },
                         supportingContent = { Text("Remove everything installed in the sandbox and start from a clean Alpine. Agent workspaces are kept.") },
-                        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                        colors = clearListItemColors(),
                     )
                 }
             }
@@ -133,5 +133,8 @@ internal fun SwitchItem(title: String, hint: String, checked: Boolean, onChange:
     headlineContent = { Text(title) },
     supportingContent = { Text(hint) },
     trailingContent = { Switch(checked, onChange) },
-    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+    colors = clearListItemColors(),
 )
+
+@Composable
+internal fun clearListItemColors() = ListItemDefaults.colors(containerColor = Color.Transparent)
