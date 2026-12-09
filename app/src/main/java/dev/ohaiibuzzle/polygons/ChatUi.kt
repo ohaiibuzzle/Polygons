@@ -713,7 +713,7 @@ private fun AgentSheet(vm: ChatViewModel, onShell: () -> Unit, onDismiss: () -> 
             )
             Spacer(Modifier.height(8.dp))
             ModelItem(vm, s, onChange)
-            SheetHeading("Replies")
+            SectionTitle("Replies", Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp))
             SwitchItem("Thinking", "Think before replying, if the model supports it. Slower, but usually more accurate.", s.thinking) { onChange(s.copy(thinking = it)) }
             SwitchItem(
                 "Custom temperature",
@@ -723,7 +723,7 @@ private fun AgentSheet(vm: ChatViewModel, onShell: () -> Unit, onDismiss: () -> 
             s.temperature?.let { t ->
                 Slider(value = t, onValueChange = { onChange(s.copy(temperature = it)) }, valueRange = 0f..1.5f, steps = 14)
             }
-            SheetHeading("Tools")
+            SectionTitle("Tools", Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp))
             SwitchItem("Tools & memory", "Allow the model to save memories and search the web. Uses some of the context length.", s.tools) { onChange(s.copy(tools = it)) }
             if (s.tools) SwitchItem("Linux shell", "Let the model run commands in an Alpine sandbox with its own workspace. You approve each command.", s.shell) { onChange(s.copy(shell = it)) }
             if (s.tools && s.shell) Column(Modifier.padding(start = 16.dp)) {
@@ -742,10 +742,6 @@ private fun AgentSheet(vm: ChatViewModel, onShell: () -> Unit, onDismiss: () -> 
         }
     }
 }
-
-@Composable
-private fun SheetHeading(text: String) =
-    Text(text, Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
 
 @Composable
 private fun ModelItem(vm: ChatViewModel, s: Settings, onChange: (Settings) -> Unit) {
