@@ -43,7 +43,7 @@ private const val TAG = "Polygons"
 private const val DEFAULT_REPO = "LiquidAI/LFM3-1.7B-GGUF"
 // GenieX tags LFM3-1.7B-QAD-Q4_0.gguf as "Q4_0"; it is the only Q4_0 file in the repo.
 private const val DEFAULT_QUANT = "Q4_0"
-private const val MAX_TOOL_ROUNDS = 6
+private const val MAX_TOOL_ROUNDS = 8
 private const val TOOLS_PROMPT = "You can use tools: long-term memory (search_memory, remember, forget) web search, and current_time for the exact time. Remember lasting facts about the user without being asked. Search memory when the user refers to something you may have saved."
 private const val SHELL_PROMPT = "You also have an Alpine Linux shell (run_command). Your workspace /root persists between chats and the user can open it in their Files app, so save there anything they should keep. Use it when running code or tools would answer better than guessing. Code in your replies is not saved anywhere: write a file with a command (cat > file <<'EOF') before you run it. Install packages with apk, not pip; if a name isn't found, find it with apk search <name>. Never make up command output: if something fails, say so."
 private const val TITLE_PROMPT = "Give this conversation a short title of 2 to 6 words. Reply with the title only."
@@ -95,6 +95,8 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private var approval: CompletableDeferred<Boolean>? = null
 
     fun answerCommand(run: Boolean) { approval?.complete(run) }
+    var askingToContinue by mutableStateOf(false)
+        private set
 
     var resettingSandbox by mutableStateOf(false)
         private set
@@ -106,6 +108,13 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
             withContext(Dispatchers.IO) { sandbox.reset() }
             resettingSandbox = false
         }
+    }
+
+    /** Asks the user whether a long tool run should go on; the same answer path as command approval, so Stop also says no. */
+    private suspend fun keepGoing(): Boolean {
+        val d = CompletableDeferred<Boolean>().also { approval = it }
+        askingToContinue = true
+        return try { d.await() } finally { askingToContinue = false; approval = null }
     }
 
     private suspend fun runCommand(c: ToolCall): String {
@@ -523,12 +532,14 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         persist()
         viewModelScope.launch {
             try {
-                for (round in 1..MAX_TOOL_ROUNDS) {
+                var round = 0
+                while (true) {
                     val calls = reply(llm)
                     if (calls.isEmpty() || stopped) break
                     for (c in calls) messages += Msg("tool", runTool(c))
                     persist()
                     if (calls.any { it.name in setOf("remember", "forget") }) refreshMemory(keepIndex = true)
+                    if (++round % MAX_TOOL_ROUNDS == 0 && !keepGoing()) break
                 }
                 if (autoTitle && !stopped && messages.count { it.role == "user" } == 1) nameChat(llm)
             } catch (t: Throwable) {

@@ -633,23 +633,10 @@ private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit
     val ctx = LocalContext.current
     Column(Modifier.fillMaxWidth().navigationBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 8.dp)) {
         CommandNotice(vm.pendingCommand, vm::answerCommand)
-        AnimatedVisibility(vm.summarizing || (vm.nearLimit && !vm.generating)) {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = MaterialTheme.colorScheme.tertiaryContainer,
-                modifier = Modifier.padding(bottom = 8.dp),
-            ) {
-                Row(Modifier.padding(start = 16.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        if (vm.summarizing) "Summarizing your chat…" else "This chat is almost full. Summarize it to continue.",
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onTertiaryContainer,
-                        modifier = Modifier.weight(1f),
-                    )
-                    if (vm.summarizing) LoadingIndicator(Modifier.size(40.dp))
-                    else FilledTonalButton(onClick = vm::summarize, shapes = ButtonDefaults.shapes()) { Text("Summarize") }
-                }
-            }
+        Notice(vm.askingToContinue, "This task is taking more than a few steps. Continue?") { NoticeChoice("Stop", "Continue", vm::answerCommand) }
+        Notice(vm.summarizing || (vm.nearLimit && !vm.generating), if (vm.summarizing) "Summarizing your chat…" else "This chat is almost full. Summarize it to continue.") {
+            if (vm.summarizing) LoadingIndicator(Modifier.size(40.dp))
+            else FilledTonalButton(onClick = vm::summarize, shapes = ButtonDefaults.shapes()) { Text("Summarize") }
         }
         AnimatedVisibility(vm.editing != null) {
             InputChip(
