@@ -37,20 +37,16 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.LoadingIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.RadioButton
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
@@ -59,7 +55,6 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -82,19 +77,8 @@ private fun <T> LazyListScope.group(title: String, list: List<T>, row: @Composab
 @Composable
 fun ModelsScreen(vm: ChatViewModel, onBack: () -> Unit) {
     var query by rememberSaveable { mutableStateOf("") }
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val clear = ListItemDefaults.colors(containerColor = Color.Transparent)
-    Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-        topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text("Models") },
-                subtitle = { Text("This phone: ${formatGb(vm.totalRam)} RAM · ${formatGb(vm.freeStorage)} free") },
-                navigationIcon = { BackButton(onBack) },
-                scrollBehavior = scroll,
-            )
-        },
-    ) { pad ->
+    BackScaffold("Models", onBack, subtitle = "This phone: ${formatGb(vm.totalRam)} RAM · ${formatGb(vm.freeStorage)} free") { pad ->
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = pad.calculateTopPadding(), bottom = 32.dp)) {
             item(key = "search") {
                 OutlinedTextField(
@@ -209,18 +193,7 @@ private fun DownloadBanner(d: Download) {
 
 @Composable
 fun ModelDetailScreen(vm: ChatViewModel, d: ModelDetail, onBack: () -> Unit) {
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
-    Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-        topBar = {
-            MediumFlexibleTopAppBar(
-                title = { Text(displayName(d.repo), maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                subtitle = { Text(d.repo, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                navigationIcon = { BackButton(onBack) },
-                scrollBehavior = scroll,
-            )
-        },
-    ) { pad ->
+    BackScaffold(displayName(d.repo), onBack, subtitle = d.repo, medium = true) { pad ->
         val files = d.files
         when {
             d.error != null -> Column(Modifier.padding(pad).fillMaxSize().padding(32.dp), Arrangement.Center, Alignment.CenterHorizontally) {

@@ -31,12 +31,10 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.ExtendedFloatingActionButton
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LargeFlexibleTopAppBar
 import androidx.compose.material3.MaterialShapes
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Scaffold
 import androidx.compose.material3.SnackbarDuration
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
@@ -48,7 +46,6 @@ import androidx.compose.material3.SwipeToDismissBoxState
 import androidx.compose.material3.SwipeToDismissBoxValue
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.toShape
 import androidx.compose.runtime.Composable
@@ -64,7 +61,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.input.nestedscroll.nestedScroll
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.TextRange
 import androidx.compose.ui.text.input.TextFieldValue
@@ -77,7 +73,6 @@ private val NEW = Note("", "")
 
 @Composable
 fun MemoryScreen(vm: ChatViewModel, onBack: () -> Unit) {
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     val snackbar = remember { SnackbarHostState() }
     val scope = rememberCoroutineScope()
     var query by rememberSaveable { mutableStateOf("") }
@@ -95,16 +90,10 @@ fun MemoryScreen(vm: ChatViewModel, onBack: () -> Unit) {
         }
     }
 
-    Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-        topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text("Memory") },
-                subtitle = { Text(if (notes.isEmpty()) "Things ${vm.agent.label} knows about you" else "${vm.agent.label} · ${notes.size} memories · $inMind always in mind") },
-                navigationIcon = { BackButton(onBack) },
-                scrollBehavior = scroll,
-            )
-        },
+    BackScaffold(
+        "Memory",
+        onBack,
+        subtitle = if (notes.isEmpty()) "Things ${vm.agent.label} knows about you" else "${vm.agent.label} · ${notes.size} memories · $inMind always in mind",
         floatingActionButton = {
             ExtendedFloatingActionButton(onClick = { editing = NEW }, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("Add memory") })
         },
@@ -112,7 +101,7 @@ fun MemoryScreen(vm: ChatViewModel, onBack: () -> Unit) {
     ) { pad ->
         if (notes.isEmpty()) {
             EmptyMemory(Modifier.padding(pad))
-            return@Scaffold
+            return@BackScaffold
         }
         val q = query.trim()
         LazyColumn(

@@ -16,6 +16,7 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LargeFlexibleTopAppBar
+import androidx.compose.material3.MediumFlexibleTopAppBar
 import androidx.compose.material3.ListItem
 import androidx.compose.material3.ListItemDefaults
 import androidx.compose.material3.MaterialTheme
@@ -33,28 +34,19 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 
 /** App-wide options; per-agent ones live in the agent sheet, per-model ones on the Models screen. */
 @Composable
 fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
-    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
     var confirmReset by rememberSaveable { mutableStateOf(false) }
     val rows = listOf(
         Triple("Auto-title chats", "Rename the chat based on context from the first reply.", vm.autoTitle to vm::updateAutoTitle),
         Triple("Group chats by agent", "Group chats in the sidebar by agent.", vm.groupByAgent to vm::updateGroupByAgent),
         Triple("Open blocked pages", "When a page needs a captcha or JavaScript, open it so you can get through and share it with the model.", vm.browserFallback to vm::updateBrowserFallback),
     )
-    Scaffold(
-        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
-        topBar = {
-            LargeFlexibleTopAppBar(
-                title = { Text("Settings") },
-                navigationIcon = { BackButton(onBack) },
-                scrollBehavior = scroll,
-            )
-        },
-    ) { pad ->
+    BackScaffold("Settings", onBack) { pad ->
         LazyColumn(
             Modifier.fillMaxSize(),
             contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = pad.calculateTopPadding(), bottom = 32.dp),
@@ -91,17 +83,46 @@ fun SettingsScreen(vm: ChatViewModel, onBack: () -> Unit) {
             }
         }
     }
-    if (confirmReset) AlertDialog(
-        onDismissRequest = { confirmReset = false },
-        title = { Text("Reset Linux environment?") },
-        text = { Text("Installed packages and any changes outside the agents' workspaces will be deleted.") },
-        confirmButton = { TextButton(onClick = { vm.resetSandbox(); confirmReset = false }) { Text("Reset") } },
-        dismissButton = { TextButton(onClick = { confirmReset = false }) { Text("Cancel") } },
-    )
+    if (confirmReset) ConfirmDialog("Reset Linux environment?", "Installed packages and any changes outside the agents' workspaces will be deleted.", "Reset", vm::resetSandbox) { confirmReset = false }
 }
 
 @Composable
 internal fun BackButton(onBack: () -> Unit) = IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Filled.ArrowBack, "Back") }
+
+/** A full screen with a collapsing title and a back button; [medium] for long titles. */
+@Composable
+internal fun BackScaffold(
+    title: String,
+    onBack: () -> Unit,
+    subtitle: String? = null,
+    medium: Boolean = false,
+    floatingActionButton: @Composable () -> Unit = {},
+    snackbarHost: @Composable () -> Unit = {},
+    content: @Composable (PaddingValues) -> Unit,
+) {
+    val scroll = TopAppBarDefaults.exitUntilCollapsedScrollBehavior()
+    val titleText = @Composable { Text(title, maxLines = if (medium) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis) }
+    val subtitleText = subtitle?.let { @Composable { Text(it, maxLines = if (medium) 1 else Int.MAX_VALUE, overflow = TextOverflow.Ellipsis) } } ?: {}
+    Scaffold(
+        modifier = Modifier.nestedScroll(scroll.nestedScrollConnection),
+        topBar = {
+            if (medium) MediumFlexibleTopAppBar(title = titleText, subtitle = subtitleText, navigationIcon = { BackButton(onBack) }, scrollBehavior = scroll)
+            else LargeFlexibleTopAppBar(title = titleText, subtitle = subtitleText, navigationIcon = { BackButton(onBack) }, scrollBehavior = scroll)
+        },
+        floatingActionButton = floatingActionButton,
+        snackbarHost = snackbarHost,
+        content = content,
+    )
+}
+
+@Composable
+internal fun ConfirmDialog(title: String, text: String, confirm: String, onConfirm: () -> Unit, onDismiss: () -> Unit) = AlertDialog(
+    onDismissRequest = onDismiss,
+    title = { Text(title) },
+    text = { Text(text) },
+    confirmButton = { TextButton(onClick = { onConfirm(); onDismiss() }) { Text(confirm) } },
+    dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+)
 
 @Composable
 internal fun SectionTitle(text: String, modifier: Modifier) =

@@ -111,6 +111,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.graphics.graphicsLayer
@@ -580,48 +581,35 @@ private fun AssistantMessage(m: Msg, streaming: Boolean, canRegenerate: Boolean,
 }
 
 @Composable
-private fun ToolResult(content: String) {
-    var open by rememberSaveable { mutableStateOf(false) }
-    Surface(shape = RoundedCornerShape(16.dp), color = MaterialTheme.colorScheme.surfaceContainer, modifier = Modifier.clickable { open = !open }) {
-        Column(Modifier.padding(horizontal = 14.dp, vertical = 8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("Tool result", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (open) "Hide result" else "Show result", Modifier.size(18.dp))
-            }
-            if (open) Text(content, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-    }
-}
+private fun ToolResult(content: String) =
+    Expandable("Tool result", "result", content, RoundedCornerShape(16.dp), MaterialTheme.colorScheme.surfaceContainer)
 
 @Composable
-private fun ThinkingBlock(m: Msg, active: Boolean) {
+private fun ThinkingBlock(m: Msg, active: Boolean) = Expandable(
+    if (active) "Thinking…" else "Thought for %.1fs".format(m.thinkMs / 1000.0),
+    "reasoning",
+    m.thinking,
+    RoundedCornerShape(20.dp),
+    MaterialTheme.colorScheme.surfaceContainerHigh,
+    Modifier.padding(bottom = 8.dp),
+) {
+    if (active) LoadingIndicator(Modifier.size(28.dp))
+    else Icon(painterResource(R.drawable.ic_sparkle), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
+}
+
+/** A labelled box that shows [body] when tapped; [what] names it for "Show …" / "Hide …". */
+@Composable
+private fun Expandable(label: String, what: String, body: String, shape: Shape, color: Color, modifier: Modifier = Modifier, leading: (@Composable () -> Unit)? = null) {
     var open by rememberSaveable { mutableStateOf(false) }
-    Surface(
-        shape = RoundedCornerShape(20.dp),
-        color = MaterialTheme.colorScheme.surfaceContainerHigh,
-        modifier = Modifier.padding(bottom = 8.dp).animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec()),
-    ) {
+    Surface(shape = shape, color = color, modifier = modifier.animateContentSize(MaterialTheme.motionScheme.defaultSpatialSpec())) {
         Column {
-            Row(
-                Modifier.clickable { open = !open }.padding(horizontal = 14.dp, vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (active) {
-                    LoadingIndicator(Modifier.size(28.dp))
-                } else {
-                    Icon(painterResource(R.drawable.ic_sparkle), null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
-                }
-                Spacer(Modifier.width(8.dp))
-                Text(if (active) "Thinking…" else "Thought for %.1fs".format(m.thinkMs / 1000.0), style = MaterialTheme.typography.labelLarge)
+            Row(Modifier.clickable { open = !open }.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                if (leading != null) { leading(); Spacer(Modifier.width(8.dp)) }
+                Text(label, style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.width(4.dp))
-                Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (open) "Hide reasoning" else "Show reasoning", Modifier.size(20.dp))
+                Icon(if (open) Icons.Filled.KeyboardArrowUp else Icons.Filled.KeyboardArrowDown, if (open) "Hide $what" else "Show $what", Modifier.size(20.dp))
             }
-            if (open) Text(
-                m.thinking,
-                Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-            )
+            if (open) Text(body, Modifier.padding(start = 14.dp, end = 14.dp, bottom = 12.dp), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
     }
 }
