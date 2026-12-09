@@ -157,6 +157,7 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
     var showMemory by rememberSaveable { mutableStateOf(false) }
     var showAgents by rememberSaveable { mutableStateOf(false) }
     var showAppSettings by rememberSaveable { mutableStateOf(false) }
+    var showShell by rememberSaveable { mutableStateOf(false) }
     fun closeDrawer() = scope.launch { drawer.close() }
     fun openModels() { showModels = true; vm.refreshDevice() }
     fun openMemory() { showMemory = true; vm.refreshMemory(keepIndex = true) }
@@ -166,8 +167,13 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
     BackHandler(drawer.isOpen) { closeDrawer() }
     BackHandler(showAgents) { showAgents = false }
     BackHandler(showAppSettings) { showAppSettings = false }
+    BackHandler(showShell) { showShell = false }
     vm.browsing?.let {
         BrowserScreen(it, vm::finishBrowsing)
+        return
+    }
+    if (showShell) {
+        ShellScreen(vm) { showShell = false }
         return
     }
     if (showAppSettings) {
@@ -247,7 +253,7 @@ fun ChatApp(vm: ChatViewModel = viewModel()) {
             }
         }
     }
-    if (showSettings) AgentSheet(vm) { showSettings = false }
+    if (showSettings) AgentSheet(vm, onShell = { showSettings = false; showShell = true }) { showSettings = false }
 }
 
 @Composable
@@ -693,7 +699,7 @@ private fun Composer(vm: ChatViewModel, value: String, onValue: (String) -> Unit
 }
 
 @Composable
-private fun AgentSheet(vm: ChatViewModel, onDismiss: () -> Unit) {
+private fun AgentSheet(vm: ChatViewModel, onShell: () -> Unit, onDismiss: () -> Unit) {
     val s = vm.settings
     val onChange = vm::updateSettings
     ModalBottomSheet(onDismissRequest = onDismiss, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
@@ -728,6 +734,12 @@ private fun AgentSheet(vm: ChatViewModel, onDismiss: () -> Unit) {
                 "Dangerous. The model, or a web page it reads, can run anything in the sandbox, use the network and send away your workspace files without you seeing it first.",
                 s.autoRun,
             ) { onChange(s.copy(autoRun = it)) }
+            if (s.tools && s.shell) ListItem(
+                headlineContent = { Text("Open shell") },
+                supportingContent = { Text("Run commands in this agent's sandbox yourself, to fix what went wrong.") },
+                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                modifier = Modifier.clickable(onClick = onShell),
+            )
             SwitchItem(
                 "Custom temperature",
                 s.temperature?.let { "%.1f · higher is more creative".format(it) } ?: "Using the model's recommended sampling",
