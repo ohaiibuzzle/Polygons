@@ -726,20 +726,8 @@ private fun AgentSheet(vm: ChatViewModel, onShell: () -> Unit, onDismiss: () -> 
             )
             Spacer(Modifier.height(8.dp))
             ModelItem(vm, s, onChange)
+            SheetHeading("Replies")
             SwitchItem("Thinking", "Think before replying, if the model supports it. Slower, but usually more accurate.", s.thinking) { onChange(s.copy(thinking = it)) }
-            SwitchItem("Tools & memory", "Allow the model to save memories and search the web. Uses some of the context length.", s.tools) { onChange(s.copy(tools = it)) }
-            if (s.tools) SwitchItem("Linux shell", "Let the model run commands in an Alpine sandbox with its own workspace. You approve each command.", s.shell) { onChange(s.copy(shell = it)) }
-            if (s.tools && s.shell) SwitchItem(
-                "Run commands without asking",
-                "Dangerous. The model, or a web page it reads, can run anything in the sandbox, use the network and send away your workspace files without you seeing it first.",
-                s.autoRun,
-            ) { onChange(s.copy(autoRun = it)) }
-            if (s.tools && s.shell) ListItem(
-                headlineContent = { Text("Open shell") },
-                supportingContent = { Text("Run commands in this agent's sandbox yourself, to fix what went wrong.") },
-                colors = ListItemDefaults.colors(containerColor = Color.Transparent),
-                modifier = Modifier.clickable(onClick = onShell),
-            )
             SwitchItem(
                 "Custom temperature",
                 s.temperature?.let { "%.1f · higher is more creative".format(it) } ?: "Using the model's recommended sampling",
@@ -748,9 +736,29 @@ private fun AgentSheet(vm: ChatViewModel, onShell: () -> Unit, onDismiss: () -> 
             s.temperature?.let { t ->
                 Slider(value = t, onValueChange = { onChange(s.copy(temperature = it)) }, valueRange = 0f..1.5f, steps = 14)
             }
+            SheetHeading("Tools")
+            SwitchItem("Tools & memory", "Allow the model to save memories and search the web. Uses some of the context length.", s.tools) { onChange(s.copy(tools = it)) }
+            if (s.tools) SwitchItem("Linux shell", "Let the model run commands in an Alpine sandbox with its own workspace. You approve each command.", s.shell) { onChange(s.copy(shell = it)) }
+            if (s.tools && s.shell) Column(Modifier.padding(start = 16.dp)) {
+                SwitchItem(
+                    "Run commands without asking",
+                    "Dangerous. The model, or a web page it reads, can run anything in the sandbox, use the network and send away your workspace files without you seeing it first.",
+                    s.autoRun,
+                ) { onChange(s.copy(autoRun = it)) }
+                ListItem(
+                    headlineContent = { Text("Open shell") },
+                    supportingContent = { Text("Run commands in this agent's sandbox yourself, to fix what went wrong.") },
+                    colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+                    modifier = Modifier.clickable(onClick = onShell),
+                )
+            }
         }
     }
 }
+
+@Composable
+private fun SheetHeading(text: String) =
+    Text(text, Modifier.padding(start = 16.dp, top = 20.dp, bottom = 4.dp), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
 
 @Composable
 private fun ModelItem(vm: ChatViewModel, s: Settings, onChange: (Settings) -> Unit) {
