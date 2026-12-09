@@ -86,7 +86,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
     private var page: CompletableDeferred<String>? = null
 
     fun finishBrowsing(text: String?) {
-        page?.complete(text?.trim()?.ifEmpty { null }?.let(::capResult) ?: "The user closed the page without sharing it.")
+        page?.complete(text?.trim().orEmpty())
     }
 
     /** A run_command waiting for the user's yes or no in [answerCommand]. */
@@ -135,7 +135,7 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         if (c.name != "fetch_page" || !browserFallback || stopped || url == null || !looksBlocked(out)) return out
         val d = CompletableDeferred<String>().also { page = it }
         browsing = url
-        return try { d.await() } finally { browsing = null; page = null }
+        return try { d.await().ifEmpty { null }?.let { excerpt(it, c.args) } ?: "The user closed the page without sharing it." } finally { browsing = null; page = null }
     }
 
     val chats = mutableStateListOf<Chat>()

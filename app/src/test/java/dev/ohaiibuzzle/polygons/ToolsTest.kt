@@ -51,6 +51,17 @@ class ToolsTest {
         assertEquals(listOf(Triple("Example A", "https://example.com/a", "Snippet & more")), parseDdg(html))
     }
 
+    @Test fun pageExcerpts() {
+        val page = (1..400).joinToString("\n") { "Paragraph $it about nothing much." } + "\nThe recipe needs 200g of flour."
+        val head = excerpt(page, emptyMap())
+        assertTrue(head.startsWith("Paragraph 1 ") && head.contains("offset=") && head.length <= 3000)
+        val next = Regex("offset=(\\d+)").find(head)!!.groupValues[1]
+        assertTrue(excerpt(page, mapOf("offset" to next)).startsWith(page.substring(next.toInt(), next.toInt() + 20)))
+        assertEquals("1 of 1 matching paragraphs:\nThe recipe needs 200g of flour.", excerpt(page, mapOf("query" to "how much flour")))
+        assertTrue(excerpt(page, mapOf("query" to "zebra")).startsWith("Nothing on the page matches"))
+        assertEquals("", excerpt("", emptyMap()))
+    }
+
     @Test fun blockedPages() {
         assert(looksBlocked("Error: HTTP 403") && looksBlocked("Error: HTTP 503") && looksBlocked(""))
         assert(looksBlocked("Just a moment...\nChecking your browser before accessing example.com"))

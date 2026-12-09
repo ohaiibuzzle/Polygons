@@ -26,7 +26,7 @@ val TOOLS_JSON = """[
 {"type":"function","function":{"name":"remember","description":"Save one short fact worth keeping across chats, such as the user's name, preferences or plans.","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}}},
 {"type":"function","function":{"name":"forget","description":"Delete a saved note by its id.","parameters":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}}},
 {"type":"function","function":{"name":"web_search","description":"Search the web. Returns titles, links and snippets.","parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}},
-{"type":"function","function":{"name":"fetch_page","description":"Read a web page as plain text.","parameters":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}}},
+{"type":"function","function":{"name":"fetch_page","description":"Read a web page as plain text. Long pages are cut off: pass query to get only the parts about it, or offset to read further.","parameters":{"type":"object","properties":{"url":{"type":"string"},"query":{"type":"string","description":"optional keywords; returns only the paragraphs that mention them"},"offset":{"type":"integer","description":"optional character to start reading from"}},"required":["url"]}}},
 {"type":"function","function":{"name":"current_time","description":"Get the exact current date and time.","parameters":{"type":"object","properties":{"timezone":{"type":"string","description":"IANA timezone such as Asia/Ho_Chi_Minh, or local for the user's own"}},"required":["timezone"]}}}
 ]"""
 
@@ -102,11 +102,37 @@ class Tools(var memory: Memory) {
             "remember" -> "Saved as [${memory.add(arg("text")).id}]."
             "forget" -> if (memory.delete(arg("id"))) "Deleted." else "No note with that id."
             "web_search" -> webSearch(arg("query"))
-            "fetch_page" -> htmlToText(httpGet(arg("url")))
+            "fetch_page" -> excerpt(htmlToText(httpGet(arg("url"))), c.args)
             "current_time" -> java.time.ZonedDateTime.now(c.args["timezone"]?.takeUnless { it.isBlank() || it.equals("local", true) }?.let(java.time.ZoneId::of) ?: java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("EEEE, yyyy-MM-dd HH:mm:ss xxx '('VV')'", java.util.Locale.ENGLISH))
             else -> "Unknown tool ${c.name}."
         }
     }.getOrElse { "Error: ${it.message}" }.let(::capResult)
+}
+
+private const val PAGE_BUDGET = MAX_RESULT - 150
+
+/** The part of a page [args] asks for: paragraphs matching `query`, else a window from `offset`, with a hint on how to read more. */
+fun excerpt(text: String, args: Map<String, String>): String {
+    val words = args["query"].orEmpty().lowercase().split(Regex("\\W+")).filter { it.length > 2 }
+    if (words.isNotEmpty()) {
+        val paras = text.lines()
+        val lower = paras.map { it.lowercase() }
+        // Words on most of the page ("much", the site name) say nothing about where the answer is.
+        val useful = words.filter { w -> lower.count { w in it } <= paras.size / 4 }.ifEmpty { words }
+        val hits = paras.indices.map { i -> i to useful.count { it in lower[i] } }.filter { it.second > 0 }
+        if (hits.isNotEmpty()) {
+            var used = 0
+            val keep = hits.sortedByDescending { it.second }.map { it.first }.takeWhile { used += paras[it].length + 1; used <= PAGE_BUDGET }
+                .ifEmpty { listOf(hits.maxBy { it.second }.first) }.sorted()
+            val body = keep.joinToString("\n") { paras[it] }.take(PAGE_BUDGET)
+            return "${keep.size} of ${hits.size} matching paragraphs:\n$body"
+        }
+        return "Nothing on the page matches the query. The start of the page:\n" + excerpt(text, args - "query")
+    }
+    val from = (args["offset"]?.toIntOrNull() ?: 0).coerceIn(0, text.length)
+    val end = minOf(text.length, from + PAGE_BUDGET)
+    val more = if (end < text.length) "\n…(cut off at $end of ${text.length} chars; call again with offset=$end for more)" else ""
+    return text.substring(from, end) + more
 }
 
 fun capResult(s: String) = if (s.length > MAX_RESULT) s.take(MAX_RESULT) + "\n…(cut off)" else s
