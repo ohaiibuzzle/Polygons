@@ -44,7 +44,7 @@ private const val DEFAULT_REPO = "LiquidAI/LFM3-1.7B-GGUF"
 // GenieX tags LFM3-1.7B-QAD-Q4_0.gguf as "Q4_0"; it is the only Q4_0 file in the repo.
 private const val DEFAULT_QUANT = "Q4_0"
 private const val MAX_TOOL_ROUNDS = 6
-private const val TOOLS_PROMPT = "You can use tools: long-term memory (search_memory, remember, forget) and web search. Remember lasting facts about the user without being asked. Search memory when the user refers to something you may have saved."
+private const val TOOLS_PROMPT = "You can use tools: long-term memory (search_memory, remember, forget) web search, and current_time for the exact time. Remember lasting facts about the user without being asked. Search memory when the user refers to something you may have saved."
 private const val SHELL_PROMPT = "You also have a Linux shell (run_command) with a persistent workspace; use it when running code or tools would answer better than guessing."
 private const val TITLE_PROMPT = "Give this conversation a short title of 2 to 6 words. Reply with the title only."
 private const val SUMMARY_PROMPT = "Summarize our conversation so far for your own memory. Keep names, facts, numbers, decisions, code and open questions. Write only the summary, as short as it can be without losing them."
@@ -605,10 +605,18 @@ class ChatViewModel(app: Application) : AndroidViewModel(app) {
         return format.split(raw.toString(), format.opensThink(prompt)).takeUnless { it.inThinking }?.answer?.let(format::visible)
     }
 
+    // Day granularity on purpose: a finer timestamp would change the prompt prefix every turn and throw away the KV cache.
+    private fun today(): String {
+        val date = java.time.LocalDate.now().format(java.time.format.DateTimeFormatter.ofPattern("EEEE, yyyy-MM-dd", Locale.ENGLISH))
+        val us = android.icu.util.LocaleData.getMeasurementSystem(android.icu.util.ULocale.getDefault()) == android.icu.util.LocaleData.MeasurementSystem.US
+        val stale = if (settings.tools) "search the web for recent events" else "say so when a question may need newer facts"
+        return "Today is $date (${java.time.ZoneId.systemDefault().id}, ${Locale.getDefault().toLanguageTag()}, ${if (us) "imperial" else "metric"} units). Your knowledge has a cutoff: $stale."
+    }
+
     /** What the model sees: system prompt and summary, then the messages after [summaryAt], up to [end]. Full history every turn: the llama_cpp plugin matches the cached token prefix, so switching chats or editing just rolls the KV cache back. */
     private fun context(end: Int): List<ChatMessage> {
         val memory = if (!settings.tools) "" else TOOLS_PROMPT + (if (settings.shell) " $SHELL_PROMPT" else "") + memoryIndex.takeIf { it.isNotEmpty() }?.let { "\n\nYour saved notes, newest first:\n$it" }.orEmpty()
-        val system = listOf(settings.systemPrompt.trim(), memory, summary.takeIf { it.isNotBlank() }?.let { "Summary of the earlier conversation:\n$it" }.orEmpty())
+        val system = listOf(settings.systemPrompt.trim(), memory, summary.takeIf { it.isNotBlank() }?.let { "Summary of the earlier conversation:\n$it" }.orEmpty(), today())
             .filter { it.isNotBlank() }.joinToString("\n\n")
         return buildList {
             if (system.isNotEmpty()) add(ChatMessage("system", system))

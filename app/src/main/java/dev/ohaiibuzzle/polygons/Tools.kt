@@ -17,6 +17,7 @@ fun ToolCall.label(): String = when (name) {
     "web_search" -> "Searched the web for “${args["query"]}”"
     "fetch_page" -> "Read ${args["url"]}"
     "run_command" -> "Ran `${args["command"]}`"
+    "current_time" -> "Checked the time"
     else -> "Called $name"
 }
 
@@ -25,7 +26,8 @@ val TOOLS_JSON = """[
 {"type":"function","function":{"name":"remember","description":"Save one short fact worth keeping across chats, such as the user's name, preferences or plans.","parameters":{"type":"object","properties":{"text":{"type":"string"}},"required":["text"]}}},
 {"type":"function","function":{"name":"forget","description":"Delete a saved note by its id.","parameters":{"type":"object","properties":{"id":{"type":"string"}},"required":["id"]}}},
 {"type":"function","function":{"name":"web_search","description":"Search the web. Returns titles, links and snippets.","parameters":{"type":"object","properties":{"query":{"type":"string"}},"required":["query"]}}},
-{"type":"function","function":{"name":"fetch_page","description":"Read a web page as plain text.","parameters":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}}}
+{"type":"function","function":{"name":"fetch_page","description":"Read a web page as plain text.","parameters":{"type":"object","properties":{"url":{"type":"string"}},"required":["url"]}}},
+{"type":"function","function":{"name":"current_time","description":"Get the exact current date and time.","parameters":{"type":"object","properties":{"timezone":{"type":"string","description":"IANA timezone such as Asia/Ho_Chi_Minh, or local for the user's own"}},"required":["timezone"]}}}
 ]"""
 
 private const val SHELL_TOOL = """{"type":"function","function":{"name":"run_command","description":"Run a shell command in your Alpine Linux sandbox, as root, in your workspace /root, which persists between chats. Install tools with apk add. The user must approve each command.","parameters":{"type":"object","properties":{"command":{"type":"string"}},"required":["command"]}}}"""
@@ -101,6 +103,7 @@ class Tools(var memory: Memory) {
             "forget" -> if (memory.delete(arg("id"))) "Deleted." else "No note with that id."
             "web_search" -> webSearch(arg("query"))
             "fetch_page" -> htmlToText(httpGet(arg("url")))
+            "current_time" -> java.time.ZonedDateTime.now(c.args["timezone"]?.takeUnless { it.isBlank() || it.equals("local", true) }?.let(java.time.ZoneId::of) ?: java.time.ZoneId.systemDefault()).format(java.time.format.DateTimeFormatter.ofPattern("EEEE, yyyy-MM-dd HH:mm:ss xxx '('VV')'", java.util.Locale.ENGLISH))
             else -> "Unknown tool ${c.name}."
         }
     }.getOrElse { "Error: ${it.message}" }.let(::capResult)
